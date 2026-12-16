@@ -1,0 +1,8 @@
+streamlit
+langgraph
+groq
+python-dotenv
+requests
+trafilatura
+ddgs
+pypdf
