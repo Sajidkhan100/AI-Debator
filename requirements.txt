@@ -7,3 +7,4 @@ trafilatura
 ddgs
 pypdf
 pydantic
+pytest

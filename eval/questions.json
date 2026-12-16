@@ -1,0 +1,14 @@
+[
+  {"id": "q01", "question": "Messi vs Ronaldo: who is the greater footballer?", "type": "comparison"},
+  {"id": "q02", "question": "AI vs Software Engineering: which should I choose?", "type": "comparison"},
+  {"id": "q03", "question": "GPT vs Claude: which is better for coding?", "type": "comparison"},
+  {"id": "q04", "question": "Is remote work better than office work?", "type": "policy"},
+  {"id": "q05", "question": "What is AI?", "type": "concept"},
+  {"id": "q06", "question": "Look up the GitHub profile of torvalds and summarise his work", "type": "profile_lookup"},
+  {"id": "q07", "question": "How does LangGraph state management work?", "type": "technical"},
+  {"id": "q08", "question": "Should universities allow AI tools in assignments?", "type": "policy"},
+  {"id": "q09", "question": "Python vs JavaScript for a first programming language?", "type": "comparison"},
+  {"id": "q10", "question": "What is a vector database?", "type": "concept"},
+  {"id": "q11", "question": "Is a master's degree worth it for a software career in Pakistan?", "type": "policy"},
+  {"id": "q12", "question": "How does retrieval-augmented generation reduce hallucination?", "type": "technical"}
+]
