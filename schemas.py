@@ -287,3 +287,106 @@ def validate_rebuttals(output: RebuttalOutput, opponent_claim_ids: set[str],
     if opponent_claim_ids and not output.rebuttals:
         errors["rebuttals"] = ["at least one rebuttal targeting an opponent claim is required"]
     return valid, errors
+
+
+class CriterionScore(BaseModel):
+    criterion: str
+    score_a: float = Field(ge=-5, le=10)
+    score_b: float = Field(ge=-5, le=10)
+    justification_a: str
+    justification_b: str
+    claim_ids: list[str] = Field(default_factory=list)
+
+
+class DebateQuality(BaseModel):
+    answered_strongest_point: float = Field(ge=0, le=10)
+    conceded_fairly: float = Field(ge=0, le=10)
+    fact_inference_separation: float = Field(ge=0, le=10)
+    honest_missing_evidence: float = Field(ge=0, le=10)
+
+
+class JudgeOutput(BaseModel):
+    winner: Literal["A", "B", "draw"]
+    confidence: Literal["low", "medium", "high"]
+    headline: str = ""
+    direct_answer: str
+    summary: str = ""
+    criterion_scores: list[CriterionScore]
+    debate_quality: dict[str, DebateQuality]
+    key_deciding_claims: list[str] = Field(default_factory=list)
+    what_would_change_the_verdict: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
+def parse_judge_output(raw) -> JudgeOutput:
+    data = parse_model_json(raw)
+    try:
+        return JudgeOutput(**data)
+    except ValidationError as exc:
+        msgs = [f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()]
+        raise ValueError("judge output failed schema validation: " + "; ".join(msgs)) from None
+
+
+_CREDIT = {"supported": 1.0, "partly_supported": 0.5, "partially_supported": 0.5,
+           "unsupported": 0.0, "insufficient_evidence": 0.0, "contradicted": -1.0}
+
+
+def adjust_scores(scores: list[dict], claims: list[dict], checks: list[dict]) -> list[dict]:
+    """Enforce in code: unsupported claims count 0, contradicted count negative.
+
+    Per side/criterion: if every checked claim is unsupported/contradicted the
+    score becomes 0 (or negative, -2 per contradicted claim, floor -5).  With
+    some supported claims, each contradicted claim subtracts 2 and a mostly
+    unsupported set caps the score at 5.  No claims at all caps at 3
+    (insufficient evidence).  The Judge's raw scores are kept for audit.
+    """
+    verdicts = {c.get("claim_id"): c.get("status", "") for c in checks or []}
+    adjusted = []
+    for row in scores or []:
+        out = dict(row)
+        for side, key in (("A", "score_a"), ("B", "score_b")):
+            raw = float(row.get(key, 0))
+            credits, contradicted = [], 0
+            for claim in claims or []:
+                if claim.get("side") != side or claim.get("criterion") != row.get("criterion"):
+                    continue
+                status = verdicts.get(claim.get("claim_id"))
+                if status in _CREDIT:
+                    credits.append(_CREDIT[status])
+                    contradicted += status == "contradicted"
+            if not credits:
+                value = min(raw, 3.0)
+                note = "capped at 3: no checked claims (insufficient evidence)"
+            elif max(credits) <= 0:
+                value = max(-5.0, -2.0 * contradicted)
+                note = "unsupported claims count 0; contradicted claims count negative"
+            else:
+                value = raw - 2.0 * contradicted
+                if sum(credits) / len(credits) < 0.5:
+                    value = min(value, 5.0)
+                note = "adjusted for contradicted/unsupported claims" if contradicted else ""
+            out[key + "_raw"] = raw
+            out[key] = round(max(-5.0, min(10.0, value)), 2)
+            out[key + "_note"] = note
+        adjusted.append(out)
+    return adjusted
+
+
+def weighted_totals(scores: list[dict], criteria: list[dict]) -> dict:
+    """Weighted totals computed in code, never by the LLM."""
+    weights = {c["id"]: float(c.get("weight", 0)) for c in criteria or []}
+    total_weight = sum(weights.values()) or 1.0
+    totals = {"A": 0.0, "B": 0.0}
+    for row in scores or []:
+        weight = weights.get(row.get("criterion"), 0.0) / total_weight
+        totals["A"] += weight * float(row.get("score_a", 0))
+        totals["B"] += weight * float(row.get("score_b", 0))
+    return {side: round(value, 3) for side, value in totals.items()}
+
+
+def decide_winner(totals: dict, draw_threshold: float = 0.5) -> tuple[str, float]:
+    """Draw only below the configurable margin threshold; else pick a side."""
+    margin = round(abs(totals.get("A", 0) - totals.get("B", 0)), 3)
+    if margin < draw_threshold:
+        return "draw", margin
+    return ("A" if totals.get("A", 0) > totals.get("B", 0) else "B"), margin
