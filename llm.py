@@ -15,7 +15,8 @@
     LLM_PROVIDER=groq|deepseek            (default: deepseek if configured, else groq)
     PROVIDER_JUDGE=deepseek               (same for CLERK, ADVOCATE, FACT_CHECKER, DIRECT)
     LLM_TIMEOUT=120   LLM_MAX_RETRIES=3   LLM_CACHE=0
-    MAX_TOKENS_JUDGE=3200                 (same for the other agent names)
+    MAX_TOKENS_JUDGE=6000                 (same for the other agent names; an old
+                                          3200 value overrides the new default down)
 """
 from __future__ import annotations
 
@@ -35,17 +36,15 @@ BASE_DIR = Path(__file__).resolve().parent
 ENV_PATH = BASE_DIR / ".env"
 CACHE_DIR = BASE_DIR / ".cache" / "llm"
 
-DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
 
-# max output tokens, temperature, Groq reasoning effort for each agent
-AGENT_DEFAULTS = {
-    "clerk": (1000, 0.2, "low"),
-    "advocate": (1500, 0.6, "low"),
-    "fact_checker": (1400, 0.0, "low"),
-    "judge": (3200, 0.3, "medium"),
-    "direct": (1800, 0.5, "low"),
-    "general": (1500, 0.4, "low"),
-}
+# Per-agent settings live in settings.py (editable config): generous
+# max_tokens for reasoning models, advocate temp 0.6, fact-checker/judge 0.1,
+# reasoning_effort clerk low / advocates+fact-checker medium / judge high.
+from settings import AGENT_SETTINGS, PREFERRED_PROVIDER
+
+AGENT_DEFAULTS = {name: (v["max_tokens"], v["temperature"], v["reasoning_effort"])
+                  for name, v in AGENT_SETTINGS.items()}
 
 
 class LLMError(RuntimeError):
@@ -78,9 +77,7 @@ def configured_providers(cfg=None):
     cfg = cfg or _config()
     return {
         "groq": bool(cfg.get("GROQ_API_KEY")),
-        "deepseek": bool(
-            cfg.get("DEEPSEEK_API_KEY") and cfg.get("DEEPSEEK_BASE_URL") and cfg.get("DEEPSEEK_MODEL")
-        ),
+        "deepseek": bool(cfg.get("DEEPSEEK_API_KEY") and cfg.get("DEEPSEEK_BASE_URL")),
     }
 
 
@@ -94,13 +91,19 @@ def provider_for(agent="general", cfg=None):
     )
     if wanted in {"groq", "deepseek"}:
         return wanted
+    preferred = PREFERRED_PROVIDER.get(agent)
+    if preferred and available.get(preferred):
+        return preferred
+    if preferred:  # preferred provider unconfigured: fall back to configured one
+        other = "groq" if preferred == "deepseek" else "deepseek"
+        return other if available.get(other) else preferred
     return "deepseek" if available["deepseek"] else "groq"
 
 
 def model_for(provider, cfg=None):
     cfg = cfg or _config()
     if provider == "deepseek":
-        return cfg.get("DEEPSEEK_MODEL", "")
+        return cfg.get("DEEPSEEK_MODEL") or "deepseek-chat"
     return cfg.get("GROQ_MODEL") or DEFAULT_GROQ_MODEL
 
 
@@ -112,7 +115,7 @@ def describe_config():
         "configured": ok,
         "default_provider": provider_for("general", cfg),
         "groq_model": model_for("groq", cfg),
-        "deepseek_model": cfg.get("DEEPSEEK_MODEL", ""),
+        "deepseek_model": model_for("deepseek", cfg),
         "deepseek_endpoint_set": bool(cfg.get("DEEPSEEK_BASE_URL")),
         "per_agent": {a: provider_for(a, cfg) for a in AGENT_DEFAULTS if a != "general"},
         "search_keys": {"tavily": bool(cfg.get("TAVILY_API_KEY"))},
@@ -136,13 +139,22 @@ class _Usage:
             self.by_provider = {}
             self.by_agent = {}
             self.events = []
+            self.run_log = []
 
-    def add(self, provider, agent, ok, seconds, usage=None, kind=""):
+    def add(self, provider, agent, ok, seconds, usage=None, kind="", model="",
+            finish_reason="", retries=0):
         with self.lock:
             self.attempts += 1
             self.seconds += seconds
             bucket = self.by_provider.setdefault(provider, {"attempts": 0, "ok": 0, "tokens": 0})
             bucket["attempts"] += 1
+            self.run_log.append({
+                "agent": agent, "provider": provider, "model": model, "ok": ok,
+                "prompt_tokens": int((usage or {}).get("prompt_tokens") or 0),
+                "completion_tokens": int((usage or {}).get("completion_tokens") or 0),
+                "latency_seconds": round(seconds, 3), "retries": retries,
+                "finish_reason": finish_reason or "", "error_kind": kind or "",
+            })
             if ok:
                 self.calls += 1
                 bucket["ok"] += 1
@@ -171,6 +183,7 @@ class _Usage:
                 "by_provider": json.loads(json.dumps(self.by_provider)),
                 "calls_by_agent": dict(self.by_agent),
                 "failure_events": list(self.events[-10:]),
+                "run_log": list(self.run_log),
             }
 
 
@@ -183,6 +196,10 @@ def reset_usage():
 
 def usage_snapshot():
     return USAGE.snapshot()
+
+
+def run_log_snapshot():
+    return USAGE.snapshot().get("run_log", [])
 
 
 # --------------------------------------------------------------------------
@@ -366,10 +383,19 @@ def ask_llm(role, task, language="English", json_mode=False, agent="general"):
             else:
                 text, finish, usage = _call_deepseek(
                     cfg, model, messages, max_tokens, temperature, use_json, timeout)
-            USAGE.add(provider, agent, True, time.perf_counter() - started, usage)
+            USAGE.add(provider, agent, True, time.perf_counter() - started, usage,
+                      model=model, finish_reason=finish or "", retries=attempt)
+            if (finish == "length" or not (text or "").strip()) and attempt < max_retries:
+                # Reasoning models can spend the budget thinking: retry larger.
+                attempt += 1
+                max_tokens = min(int(max_tokens * 1.5) + 500, 16000)
+                with USAGE.lock:
+                    USAGE.retries += 1
+                continue
             break
         except LLMError as exc:
-            USAGE.add(provider, agent, False, time.perf_counter() - started, kind=exc.kind)
+            USAGE.add(provider, agent, False, time.perf_counter() - started, kind=exc.kind,
+                      model=model, retries=attempt)
             if exc.kind == "too_large" and stage < len(stages) - 1:
                 stage += 1
                 continue
@@ -392,8 +418,8 @@ def ask_llm(role, task, language="English", json_mode=False, agent="general"):
             raise
 
     if finish == "length":
-        raise LLMError("An agent response hit its token limit. Raise MAX_TOKENS_<AGENT> in .env.",
-                       "length", provider)
+        raise LLMError("An agent response hit its token limit even after retrying with a "
+                       "higher limit. Raise MAX_TOKENS_<AGENT> in .env.", "length", provider)
     if not text or not text.strip():
         raise LLMError("An agent returned an empty response.", "empty", provider)
     text = text.strip()

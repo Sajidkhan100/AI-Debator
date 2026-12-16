@@ -15,7 +15,7 @@ from langgraph.graph import END, START, StateGraph
 
 from evidence import build_ledger, insufficient_criteria
 from fact_checker import check_claims, check_structured_claims, normalize, select_excerpts
-from llm import ask_llm
+from llm import ask_llm, run_log_snapshot
 from prompt_loader import load_prompt
 from schemas import (adjust_scores, decide_winner, normalize_criteria_detail,
                      parse_advocate_output, parse_judge_output, parse_rebuttal_output,
@@ -541,7 +541,7 @@ def direct_answer(state):
             for c in ledger.values())
     elif case.get("needs_research"):
         answer += "\n\n*Insufficient evidence: no verified evidence cards were retrieved for this question.*"
-    return {"final": answer}
+    return {"final": answer, "run_log": run_log_snapshot()}
 
 
 # ==========================================================================
@@ -1093,7 +1093,7 @@ def judge(state):
     }
     final = render_conclusion(judgment, case, checks, state.get("evidence_ledger") or {})
     return {"final": final, "verdict": winner, "judgment": judgment,
-            "conclusion_mode": assessment["mode"]}
+            "conclusion_mode": assessment["mode"], "run_log": run_log_snapshot()}
 
 
 # ==========================================================================
