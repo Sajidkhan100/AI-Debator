@@ -1,5 +1,11 @@
 [theme]
-# Brass accent for Streamlit's own widgets (sliders, toggles, segmented
-# controls) so they match the court design in app.py / index.html instead of
-# Streamlit's default red. Page colours are handled by app.py's theme toggle.
+base = "dark"
 primaryColor = "#D9AE55"
+backgroundColor = "#0D0F13"
+secondaryBackgroundColor = "#161A21"
+textColor = "#EDE6D6"
+baseRadius = "large"
+borderColor = "#2A2E36"
+
+[client]
+toolbarMode = "minimal"
