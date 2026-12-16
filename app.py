@@ -14,10 +14,13 @@ st.caption("Research • Debate • Evidence checks • Reasoned conclusions")
 
 EXAMPLES = ["What is Artificial Intelligence?", "AI vs SE", "Should I choose AI or Software Engineering?",
             "Is remote work better than office work?"]
-STATUS = {"supported": "✅ Supported", "partially_supported": "🟡 Partly supported",
+STATUS = {"supported": "✅ Supported", "partly_supported": "🟡 Partly supported",
+          "partially_supported": "🟡 Partly supported", "unsupported": "⚪ Unsupported",
           "contradicted": "❌ Contradicted", "insufficient_evidence": "⚪ Unverified (no evidence found)"}
-CLAIM_TYPE = {"verified_fact": "📎 fact", "statistic": "🔢 statistic", "general_knowledge": "📚 general knowledge",
-              "inference": "🧠 inference", "assumption": "📌 assumption", "value_judgment": "⚖️ value judgment"}
+CLAIM_TYPE = {"fact": "📎 fact", "inference": "🧠 inference", "opinion": "⚖️ opinion",
+              "verified_fact": "📎 fact", "statistic": "🔢 statistic",
+              "general_knowledge": "📚 general knowledge", "assumption": "📌 assumption",
+              "value_judgment": "⚖️ value judgment"}
 ERROR_HELP = {
     "search_unavailable": "Every search engine failed or was rate-limited. This does NOT mean no evidence exists.",
     "http_403": "The website blocked automated access (HTTP 403).",
@@ -56,8 +59,9 @@ with st.sidebar:
     allow_followup = st.checkbox("Follow-up research for unverified claims", value=True)
     allow_corrections = st.checkbox("Advocates respond to fact-check corrections", value=True,
                                     help="Runs only if a claim was contradicted or a statistic is unverified.")
-    est = 6 + 2 * rounds
-    st.caption(f"A full debate uses roughly {est}-{est + 4} model calls; simple questions use 1.")
+    st.caption("A full debate uses more model calls than before: the Fact-Checker makes "
+               "2 calls per evidenced claim (relevance + entailment), capped by "
+               "MAX_FACT_CHECK_CLAIMS. Simple questions use 1-2 calls.")
 
 
 # --------------------------------------------------------------------------
@@ -103,6 +107,8 @@ if submitted:
             "research_errors": [], "transcript": [], "claims": [], "checks": [], "final": "",
             "region": region.strip(), "user_context": about_user.strip(), "max_sources": max_sources,
             "allow_followup": allow_followup, "allow_corrections": allow_corrections,
+            "evidence_ledger": {}, "structured_claims": [], "rebuttals": [],
+            "concessions": {}, "run_log": [], "rebuttal_rounds_done": 0,
         }
         latest, stage = dict(initial), "Clerk: understanding the question"
         st.session_state.pop("result", None)
@@ -132,7 +138,10 @@ if submitted:
                             st.write(f"Research: {summary.get('n_sources', 0)} sources "
                                      f"({summary.get('n_full_pages', 0)} full pages) - evidence level "
                                      f"**{summary.get('evidence_level', 'none')}**.")
-                            stage = "Advocates: round 1" if case.get("mode") == "debate" else "Writing the answer"
+                            st.write(f"Evidence ledger: {summary.get('evidence_cards', 0)} verified quote cards.")
+                            if summary.get("insufficient_criteria"):
+                                st.write("⚠️ Insufficient evidence for some criteria - see Research quality.")
+                            stage = "Advocates: opening claims" if case.get("mode") == "debate" else "Writing the answer"
                         elif node == "debate_round":
                             n = latest.get("round_number", 1)
                             st.write(f"Debate round {n} of {latest.get('max_rounds')} completed.")
@@ -146,6 +155,9 @@ if submitted:
                             stage = "Deciding whether more research is needed"
                         elif node == "followup_research":
                             st.write("Follow-up research for unverified claims completed.")
+                        elif node == "rebuttal_round":
+                            st.write("Rebuttal round completed (forced engagement + concessions).")
+                            stage = "Fact-Checker: verifying rebuttal claims"
                         elif node == "corrections":
                             st.write("Advocates responded to the fact-check findings.")
                             stage = "Judge: writing the conclusion"
@@ -201,6 +213,10 @@ def show_research_status(result):
                 f"{summary.get('n_full_pages', 0)} full pages, {summary.get('n_high_quality', 0)} official/academic/research.")
     for note in summary.get("notes", []):
         st.warning(note, icon="⚠️")
+    if summary.get("insufficient_criteria"):
+        st.error("Insufficient evidence for criteria: "
+                 + ", ".join(summary["insufficient_criteria"])
+                 + ". Arguments for these criteria are not invented.", icon="🚫")
 
 
 def show_sources(result):
@@ -239,10 +255,24 @@ def show_sources(result):
             st.json(log)
 
 
-def show_claims(claims, unsupported):
+def show_claims(claims, unsupported, ledger=None):
+    ledger = ledger or {}
     for claim in claims:
-        cited = f" {', '.join(claim['sources'])}" if claim.get("sources") else ""
-        st.caption(f"{CLAIM_TYPE.get(claim['type'], claim['type'])}{cited}: {claim['text']}")
+        chips = []
+        for eid in claim.get("evidence_ids") or claim.get("sources") or []:
+            card = ledger.get(eid)
+            chips.append(f"[{eid}]({card['url']})" if card and card.get("url") else f"[{eid}]")
+        label = CLAIM_TYPE.get(claim.get("type"), claim.get("type", ""))
+        st.markdown(f"{label} **{claim.get('claim_id', '')}** "
+                    f"{claim.get('statement') or claim.get('text', '')} {' '.join(chips)}")
+        for eid in claim.get("evidence_ids") or []:
+            card = ledger.get(eid)
+            if card:
+                with st.expander(f"{eid} quote - {card.get('publisher', '')} "
+                                 f"({card.get('credibility', '')})"):
+                    st.markdown("> " + str(card.get("quote", "")))
+                    if card.get("url"):
+                        st.markdown(f"[Open source]({card['url']})")
     if unsupported:
         st.warning("Figures with no support in any retrieved source: " + ", ".join(unsupported), icon="🔎")
 
@@ -264,13 +294,13 @@ def show_debate(result):
             st.markdown(entry.get("advocate_a", ""))
             if entry.get("answers_a"):
                 st.caption(f"Answers opponent: {entry['answers_a']}")
-            show_claims(entry.get("claims_a", []), entry.get("figures_unsupported_a"))
+            show_claims(entry.get("claims_a", []), entry.get("figures_unsupported_a"), result.get("evidence_ledger"))
         with right:
             st.markdown(f"**Advocate B - {right_name}**")
             st.markdown(entry.get("advocate_b", ""))
             if entry.get("answers_b"):
                 st.caption(f"Answers opponent: {entry['answers_b']}")
-            show_claims(entry.get("claims_b", []), entry.get("figures_unsupported_b"))
+            show_claims(entry.get("claims_b", []), entry.get("figures_unsupported_b"), result.get("evidence_ledger"))
         st.divider()
 
 
@@ -283,7 +313,16 @@ def show_checks(result):
                "it does not mean the claim is false.")
     for check in checks:
         st.markdown(f"**Claim {check.get('claim_id', '?')} (Advocate {check.get('side', '?')}): {check.get('claim', '')}**")
-        st.write(f"{STATUS.get(check.get('status'), 'Unresolved')}"
+        badges = [STATUS.get(check.get('status'), 'Unresolved')]
+        if check.get("relevance"):
+            badges.append(f"relevance: {check['relevance']}")
+        if check.get("credibility"):
+            badges.append(f"credibility: {check['credibility']}")
+        if check.get("stale"):
+            badges.append("⚠️ stale evidence")
+        if check.get("weak_link"):
+            badges.append("weak link")
+        st.write(" | ".join(badges)
                  + (f" - confidence {check.get('confidence')}" if check.get("quote_match") else ""))
         if check.get("quote_match") and check.get("quote"):
             st.markdown("> " + str(check["quote"]).replace("\n", "\n> "))
@@ -306,6 +345,54 @@ def show_checks(result):
                     st.markdown(f"[{source['id']}]({source['url']})")
                     st.text(source["excerpts"])
         st.divider()
+
+
+def show_ledger(result):
+    ledger = result.get("evidence_ledger") or {}
+    if not ledger:
+        st.info("No verified evidence cards. This means insufficient evidence was retrieved; "
+                "no citations are invented to fill the gap.")
+        return
+    for card in ledger.values():
+        with st.expander(f"[{card['id']}] {card.get('title') or card.get('url', '')} "
+                         f"- {card.get('criterion', '')} / side {card.get('side_relevance', 'both')} "
+                         f"/ {card.get('credibility', '')}"):
+            st.markdown("> " + str(card.get("quote", "")))
+            st.caption(f"{card.get('publisher', '')} | {card.get('source_type', '')} | "
+                       f"date {card.get('date') or 'unknown'} | quote verified in page text")
+            if card.get("url"):
+                st.markdown(f"[Open source]({card['url']})")
+
+
+def show_run_log(result):
+    rows = result.get("run_log") or (result.get("usage") or {}).get("run_log") or []
+    if not rows:
+        return
+    with st.expander("Run log (every LLM call)"):
+        st.table([{"agent": r.get("agent"), "provider": r.get("provider"), "model": r.get("model"),
+                   "tokens": (r.get("prompt_tokens", 0) + r.get("completion_tokens", 0)),
+                   "latency_s": r.get("latency_seconds"), "retries": r.get("retries"),
+                   "finish": r.get("finish_reason") or r.get("error_kind")} for r in rows])
+
+
+def show_criteria_table(result):
+    case, judgment = result.get("case", {}), result.get("judgment", {})
+    detail = case.get("criteria_detail") or []
+    scores = {r.get("criterion"): r for r in judgment.get("criterion_scores", [])}
+    if not detail:
+        return
+    st.markdown("**Criteria, weights and per-criterion scores**")
+    st.table([{"criterion": c.get("name"), "weight": c.get("weight"),
+               "score_a": scores.get(c.get("id"), {}).get("score_a"),
+               "score_b": scores.get(c.get("id"), {}).get("score_b")} for c in detail])
+    if judgment.get("weighted_totals"):
+        st.caption(f"Weighted totals (computed in code): {judgment['weighted_totals']} "
+                   f"| margin {judgment.get('margin')} | confidence {judgment.get('confidence')}")
+    if judgment.get("what_would_change_the_verdict"):
+        st.markdown("**What would change this verdict:** "
+                    + "; ".join(judgment["what_would_change_the_verdict"]))
+    if judgment.get("limitations"):
+        st.markdown("**Limitations:** " + "; ".join(judgment["limitations"]))
 
 
 def show_usage(result):
@@ -340,6 +427,9 @@ if result:
         if case.get("routing_note"):
             st.caption(case["routing_note"])
         st.markdown(result.get("final", ""))
+        if result.get("evidence_ledger"):
+            with st.expander("Evidence Ledger"):
+                show_ledger(result)
         if result.get("sources") or result.get("research_errors"):
             with st.expander("Research details"):
                 show_sources(result)
@@ -348,8 +438,9 @@ if result:
             st.write(f"**Intent:** {case.get('intent', 'debate')}")
             st.write(f"**Side A:** {case.get('side_a', '')}")
             st.write(f"**Side B:** {case.get('side_b', '')}")
-            if case.get("criteria"):
-                st.write("**Criteria:** " + ", ".join(map(str, case["criteria"])))
+            st.write(f"**Question type:** {case.get('question_type', '-')}")
+            for crit in case.get("criteria_detail", []):
+                st.write(f"- {crit.get('id')} {crit.get('name')} (weight {crit.get('weight')})")
             if case.get("region"):
                 st.write(f"**Region:** {case['region']}")
             for query in case.get("research_queries", []):
@@ -358,25 +449,30 @@ if result:
         judgment = result.get("judgment", {})
         mode = result.get("conclusion_mode", "provisional")
         m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Verdict", {"A": "Side A", "B": "Side B", "balanced": "Depends", "neither": "Neither"}
+        m1.metric("Verdict", {"A": "Side A", "B": "Side B", "draw": "Draw",
+                              "balanced": "Depends", "neither": "Neither"}
                   .get(result.get("verdict", ""), "-"))
         m2.metric("Confidence", str(judgment.get("confidence", "-")).title())
         m3.metric("Conclusion", "Evidence-backed" if mode == "evidence_backed" else "Provisional")
-        m4.metric("Claims verified", f"{sum(c['status'] == 'supported' for c in result.get('checks', []))}"
+        m4.metric("Claims supported", f"{sum(c['status'] in {'supported', 'partly_supported'} for c in result.get('checks', []))}"
                                       f"/{len(result.get('checks', []))}")
 
-        conclusion_tab, debate_tab, checks_tab, sources_tab = st.tabs(
-            ["⚖️ Conclusion", "🗣️ Debate", "🔎 Fact checks", "📚 Sources"])
+        conclusion_tab, debate_tab, checks_tab, ledger_tab, sources_tab = st.tabs(
+            ["⚖️ Conclusion", "🗣️ Debate", "🔎 Fact checks", "🧾 Evidence Ledger", "📚 Sources"])
         with conclusion_tab:
             show_research_status(result)
+            show_criteria_table(result)
             st.markdown(result.get("final", ""))
         with debate_tab:
             show_debate(result)
         with checks_tab:
             show_checks(result)
+        with ledger_tab:
+            show_ledger(result)
         with sources_tab:
             show_sources(result)
 
+    show_run_log(result)
     show_usage(result)
     st.download_button("Download case JSON", data=json.dumps(slim(result), ensure_ascii=False, indent=2),
                        file_name="debate_case.json", mime="application/json", key="download_completed_case")
@@ -390,6 +486,9 @@ if partial and not result:
             show_debate(partial)
         if partial.get("checks"):
             show_checks(partial)
+        if partial.get("evidence_ledger"):
+            show_ledger(partial)
+        show_run_log(partial)
         show_usage(partial)
         st.download_button("Download partial case JSON", data=json.dumps(slim(partial), ensure_ascii=False, indent=2),
                            file_name="partial_debate_case.json", mime="application/json", key="download_partial_case")
