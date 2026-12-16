@@ -79,6 +79,30 @@ _DEFAULTS = {
 for _k, _v in _DEFAULTS.items():
     st.session_state.setdefault(_k, _v)
 
+# Streamlit deletes widget state for widgets not rendered in a run (e.g. the
+# question box while on another tab), so back up Case-page widget values and
+# restore them on return. Backups only happen on the Case page, where the
+# widgets actually hold the user's values.
+_WIDGET_KEYS = ("question_text", "rounds", "max_sources", "region", "about_user",
+                "allow_followup", "allow_corrections")
+
+
+def _backup_widgets():
+    if st.session_state.get("page") != "case":
+        return
+    backup = st.session_state.setdefault("_widget_backup", {})
+    for key in _WIDGET_KEYS:
+        if key in st.session_state:
+            backup[key] = st.session_state[key]
+
+
+def _restore_widgets():
+    backup = st.session_state.get("_widget_backup") or {}
+    for key in _WIDGET_KEYS:
+        if key in backup and st.session_state.get(key) == _DEFAULTS[key] \
+                and backup[key] != _DEFAULTS[key]:
+            st.session_state[key] = backup[key]
+
 # --------------------------------------------------------------------------
 # Theme / CSS (index.html court design, adapted to Streamlit)
 # --------------------------------------------------------------------------
@@ -87,12 +111,16 @@ _THEMES = {
                  line="rgba(237,230,214,.14)", seg="rgba(0,0,0,.30)", text="#EDE6D6",
                  mute="#9A9686", brass="#D9AE55", onbrass="#1A1405", a="#33C9BC",
                  abg="rgba(51,201,188,.13)", b="#E36FB4", bbg="rgba(227,111,180,.13)",
-                 ok="#86C954", warn="#EBBB3F", bad="#F06363", grey="#8E929B"),
+                 ok="#86C954", warn="#EBBB3F", bad="#F06363", grey="#8E929B",
+                 brassbg="rgba(217,174,85,.12)", input="#10131A",
+                 paper="rgba(237,230,214,.045)"),
     "light": dict(bg="#F3EEE3", bg2="#FBF8F1", panel="rgba(255,252,245,.86)",
                   line="rgba(27,26,23,.15)", seg="rgba(27,26,23,.07)", text="#1D1B17",
                   mute="#6C675A", brass="#9A6C10", onbrass="#FFF8E6", a="#0A7E77",
                   abg="rgba(10,126,119,.10)", b="#A62D7C", bbg="rgba(166,45,124,.09)",
-                  ok="#3E8A1E", warn="#A87607", bad="#C23030", grey="#6F737C"),
+                  ok="#3E8A1E", warn="#A87607", bad="#C23030", grey="#6F737C",
+                  brassbg="rgba(154,108,16,.10)", input="#FFFDF7",
+                  paper="rgba(27,26,23,.05)"),
 }
 
 
@@ -101,57 +129,110 @@ def inject_css():
     vars_css = ";".join(f"--{k}:{v}" for k, v in t.items())
     st.markdown(f"""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,700;1,9..144,500&family=Instrument+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..700&family=Instrument+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap');
 :root{{{vars_css}}}
 html,body,.stApp{{background:var(--bg);color:var(--text);font-family:'Instrument Sans',system-ui,sans-serif}}
 .stApp{{background:
  radial-gradient(520px 520px at -12% 24%, var(--abg), transparent 65%),
  radial-gradient(520px 520px at 112% 24%, var(--bbg), transparent 65%),
- repeating-linear-gradient(180deg,transparent 0 31px,var(--line) 31px 32px),
  var(--bg)}}
+/* faint paper lines, masked to fade out like index.html (never full-strength rules) */
+.stApp::after{{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.55;
+ background-image:repeating-linear-gradient(180deg,transparent 0 31px,var(--paper) 31px 32px);
+ -webkit-mask-image:radial-gradient(ellipse at 50% 0%,#000,transparent 70%);
+ mask-image:radial-gradient(ellipse at 50% 0%,#000,transparent 70%)}}
 .stApp::before{{content:"";position:fixed;left:50%;top:0;bottom:0;width:1px;z-index:0;pointer-events:none;
- background:repeating-linear-gradient(180deg,var(--brass) 0 6px,transparent 6px 16px);opacity:.20}}
+ background:repeating-linear-gradient(180deg,var(--brass) 0 6px,transparent 6px 16px);opacity:.10}}
 [data-testid="stHeader"],[data-testid="stToolbar"],footer{{display:none!important}}
 .block-container{{max-width:1120px;padding:1.2rem 1.2rem 5rem;position:relative;z-index:1}}
-h1,h2,h3{{font-family:'Fraunces',Georgia,serif;color:var(--text)}}
+h1,h2,h3,.stMarkdown h1,.stMarkdown h2,.stMarkdown h3{{font-family:'Fraunces',Georgia,serif!important;
+ font-weight:560!important;color:var(--text)}}
+.adc-verdict-h{{font:560 clamp(22px,3.2vw,30px)/1.2 'Fraunces',Georgia,serif!important;margin:6px 0 10px}}
 p,li,span,label,div{{color:inherit}}
 a{{color:var(--brass)}}
 .adc-brand{{display:flex;align-items:center;gap:12px}}
 .adc-mark{{width:42px;height:42px;border-radius:12px;border:1px solid var(--brass);display:grid;place-items:center;
  color:var(--brass);background:rgba(217,174,85,.08);font-size:22px;flex:none}}
-.adc-brand b{{font-family:'Fraunces',serif;font-size:21px}}
+.adc-brand b{{font-family:'Fraunces',Georgia,serif;font-weight:600;font-size:21px;letter-spacing:.01em}}
 .adc-brand small{{display:block;font:500 10px 'IBM Plex Mono',monospace;letter-spacing:.26em;color:var(--mute)}}
-.adc-docket{{font:500 11px 'IBM Plex Mono',monospace;color:var(--mute);border:1px dashed var(--line);
+.adc-docket-wrap{{display:flex;justify-content:flex-end;align-items:center;height:100%;min-height:42px}}
+.adc-docket{{display:inline-block;width:fit-content;white-space:nowrap;
+ font:500 11px 'IBM Plex Mono',monospace;color:var(--mute);border:1px dashed var(--line);
  border-radius:999px;padding:6px 12px;text-align:center}}
-.adc-lbl{{font:500 11px 'IBM Plex Mono',monospace;letter-spacing:.16em;text-transform:uppercase;color:var(--brass)}}
+.adc-lbl{{font:500 11px 'IBM Plex Mono',monospace;letter-spacing:.16em;text-transform:uppercase;
+ color:var(--brass);margin:2px 0 12px}}
 .adc-mute{{color:var(--mute)}} .adc-mono{{font-family:'IBM Plex Mono',monospace}}
-.adc-hero{{text-align:center;padding:24px 0 22px}}
+.adc-hero{{text-align:center;padding:26px 0 26px}}
 .adc-hero .tag{{font:500 11px 'IBM Plex Mono',monospace;letter-spacing:.34em;color:var(--mute);margin-bottom:14px}}
-.adc-hero h1{{font-size:clamp(34px,6vw,62px);line-height:1.04;margin:0;letter-spacing:-.02em}}
-.adc-hero h1 em{{color:var(--brass);font-weight:500}}
-.adc-hero p{{max-width:560px;margin:14px auto 0;color:var(--mute);font-size:16px}}
+.stMarkdown .adc-hero h1,.adc-hero h1{{font-family:'Fraunces',Georgia,serif!important;font-weight:560!important;
+ font-size:clamp(34px,6vw,62px);line-height:1.04;margin:0;letter-spacing:-.02em}}
+.adc-hero h1 em{{color:var(--brass);font-weight:500;font-style:italic}}
+.adc-hero p{{max-width:680px;margin:14px auto 0;color:var(--mute);font-size:16px;line-height:1.55;
+ text-wrap:balance}}
 .adc-card{{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:20px;margin-bottom:14px;
  backdrop-filter:blur(12px)}}
 .adc-frame{{position:relative}} .adc-frame::before{{content:"";position:absolute;inset:5px;border:1px solid var(--line);
  border-radius:15px;pointer-events:none}}
 [data-testid="stVerticalBlockBorderWrapper"]{{background:var(--panel);border:1px solid var(--line)!important;
- border-radius:20px!important;backdrop-filter:blur(12px)}}
+ border-radius:20px!important;backdrop-filter:blur(12px);padding:20px 22px 16px!important}}
 .stButton>button,.stDownloadButton>button{{border-radius:12px;border:1px solid var(--line);background:var(--panel);
- color:var(--text);font-weight:500;transition:.2s;white-space:normal}}
+ color:var(--text);font-weight:500;transition:.2s;white-space:normal;height:auto;min-height:40px;
+ padding:8px 14px;line-height:1.35}}
+/* Streamlit truncates button/segmented/expander label text with nowrap+ellipsis; undo it everywhere */
+.stButton>button *,.stDownloadButton>button *,
+[data-testid="stSegmentedControl"] button *,[data-testid="stExpander"] summary *,
+label p{{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;
+ overflow-wrap:break-word}}
 .stButton>button:hover,.stDownloadButton>button:hover{{border-color:var(--brass);color:var(--brass)}}
 .stButton>button[kind="primary"]{{background:var(--brass);color:var(--onbrass);border-color:var(--brass);font-weight:600}}
 .stButton>button[kind="primary"]:hover{{color:var(--onbrass);transform:translateY(-1px);
  box-shadow:0 10px 26px rgba(217,174,85,.30)}}
+.st-key-theme_toggle button *,.st-key-ask_court button *{{white-space:nowrap!important}}
+[data-testid="stSegmentedControl"] button{{height:auto;min-height:36px;font-size:13px}}
+[data-testid="stSegmentedControl"] button[aria-checked="true"],
+[data-testid="stSegmentedControl"] button[aria-pressed="true"]{{background:var(--brass)!important;
+ color:var(--onbrass)!important;font-weight:600}}
+[data-testid="stSlider"] [role="slider"]{{background:var(--brass)!important;border-color:var(--brass)!important}}
+/* nav pills: two lines like index.html — bold title, mono subtitle (CSS ::after per page key) */
 .st-key-adc-nav{{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:8px;
- position:sticky;top:8px;z-index:30;backdrop-filter:blur(16px);margin:14px 0 22px;overflow-x:auto}}
-.st-key-adc-nav .stButton>button{{width:100%;min-height:52px;text-align:left;justify-content:flex-start}}
-textarea,input[type="text"]{{background:var(--seg)!important;border:1px solid var(--line)!important;
- border-radius:14px!important;color:var(--text)!important}}
-textarea:focus,input[type="text"]:focus{{border-color:var(--brass)!important;box-shadow:0 0 0 4px rgba(217,174,85,.15)!important}}
+ position:sticky;top:8px;z-index:30;backdrop-filter:blur(16px);margin:16px 0 24px}}
+.st-key-adc-nav [data-testid="stHorizontalBlock"]{{flex-wrap:nowrap;overflow-x:auto;gap:6px;
+ scrollbar-width:none}}
+.st-key-adc-nav [data-testid="stColumn"]{{flex:1 0 118px;min-width:118px}}
+.st-key-adc-nav .stButton>button{{width:100%;min-height:58px;height:100%;display:flex;flex-direction:column;
+ align-items:flex-start;justify-content:center;gap:3px;text-align:left;padding:10px 14px;
+ border:1px solid transparent;background:transparent;color:var(--text);
+ font-weight:600;font-size:14px;border-radius:13px}}
+.st-key-adc-nav .stButton>button::after{{font:400 10.5px 'IBM Plex Mono',monospace;
+ letter-spacing:.04em;color:var(--mute);white-space:nowrap}}
+.st-key-nav_case button::after{{content:"Ask the court"}}
+.st-key-nav_live button::after{{content:"Watch it work"}}
+.st-key-nav_ruling button::after{{content:"The verdict"}}
+.st-key-nav_debate button::after{{content:"Both sides"}}
+.st-key-nav_checks button::after{{content:"What held up"}}
+.st-key-nav_evidence button::after{{content:"The ledger"}}
+.st-key-nav_tech button::after{{content:"Sources and logs"}}
+.st-key-adc-nav .stButton>button:hover{{border-color:var(--line);background:rgba(127,127,127,.07);color:var(--text)}}
+.st-key-adc-nav .stButton>button[kind="primary"]{{background:var(--brassbg);border-color:var(--brass);
+ color:var(--brass);box-shadow:none;transform:none}}
+.st-key-adc-nav .stButton>button[kind="primary"]:hover{{color:var(--brass);transform:none;box-shadow:none}}
+/* example chips: pill shape, full text wraps, never ellipsis */
+.st-key-adc-examples{{margin-top:4px}}
+.st-key-adc-examples .stButton>button{{border-radius:999px;padding:7px 13px;min-height:36px;
+ font-size:13px;background:rgba(127,127,127,.06)}}
+.st-key-adc-examples .stButton>button:hover{{transform:translateY(-2px)}}
+[data-baseweb="textarea"],[data-baseweb="input"]{{background:var(--input)!important;
+ border:1px solid var(--line)!important;border-radius:14px!important}}
+[data-baseweb="textarea"]:focus-within,[data-baseweb="input"]:focus-within{{border-color:var(--brass)!important;
+ box-shadow:0 0 0 4px rgba(217,174,85,.15)!important}}
+textarea,input[type="text"]{{background:transparent!important;border:none!important;
+ border-radius:14px!important;color:var(--text)!important;font-family:'Instrument Sans',system-ui,sans-serif}}
+textarea::placeholder,input::placeholder{{color:var(--mute)!important;opacity:.85}}
 [data-testid="stExpander"]{{background:var(--panel);border:1px solid var(--line);border-radius:16px;margin-bottom:10px}}
 [data-testid="stExpander"] summary{{font-weight:600}}
 .adc-pill{{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;
- font:500 11.5px 'IBM Plex Mono',monospace;border:1px solid var(--line);margin:2px 4px 2px 0}}
+ font:500 11.5px 'IBM Plex Mono',monospace;border:1px solid var(--line);margin:2px 4px 2px 0;
+ white-space:normal;overflow-wrap:break-word;text-align:left}}
 .adc-pill.ok{{color:var(--ok);border-color:currentColor}} .adc-pill.warn{{color:var(--warn);border-color:currentColor}}
 .adc-pill.bad{{color:var(--bad);border-color:currentColor}} .adc-pill.grey{{color:var(--grey);border-color:currentColor}}
 .adc-pill.sa{{color:var(--a);background:var(--abg);border-color:transparent}}
@@ -161,8 +242,9 @@ textarea:focus,input[type="text"]:focus{{border-color:var(--brass)!important;box
  display:inline-block;margin:2px 3px 2px 0}}
 .adc-cite:hover{{background:var(--brass);color:var(--onbrass)!important}}
 .adc-tile{{padding:16px 18px;border-radius:16px;border:1px solid var(--line);background:var(--panel);height:100%}}
-.adc-tile .adc-lbl{{color:var(--mute);font-size:10px}}
-.adc-tile b{{display:block;font:600 24px 'Fraunces',serif;margin:6px 0 2px}}
+.adc-tile .adc-lbl{{color:var(--mute);font-size:10px;margin:0}}
+.adc-tile b{{display:block;font:600 24px 'Fraunces',Georgia,serif;margin:6px 0 2px;overflow-wrap:break-word}}
+.adc-tile span{{overflow-wrap:break-word}}
 .adc-tile.sa b{{color:var(--a)}} .adc-tile.sb b{{color:var(--b)}}
 .adc-side{{border:1px solid var(--line);border-radius:20px;background:var(--panel);overflow:hidden;margin-bottom:14px}}
 .adc-side>header{{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}}
@@ -312,17 +394,19 @@ def render_header():
     docket = ("EVIDENCE-GROUNDED DEBATE" if not case else
               f"{str(case.get('question_type') or case.get('mode') or 'case').upper()} · "
               f"{'DIRECT ANSWER' if is_direct(result) else 'FULL DEBATE'}")
-    left, mid, right = st.columns([5, 3, 1])
+    left, mid, right = st.columns([5, 2.4, 1.1])
     with left:
         st.markdown('<div class="adc-brand"><div class="adc-mark">⚖</div><div>'
                     '<b>AI Debate Court</b><small>INTELLIGENCE • REASONING • JUSTICE</small>'
                     '</div></div>', unsafe_allow_html=True)
     with mid:
-        st.markdown(f'<div class="adc-docket">{esc(docket)}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="adc-docket-wrap"><span class="adc-docket">{esc(docket)}</span></div>',
+                    unsafe_allow_html=True)
     with right:
         dark = st.session_state["theme"] == "dark"
         if st.button("☀ Light" if dark else "☾ Dark", key="theme_toggle",
                      help="Toggle light or dark theme", use_container_width=True):
+            _backup_widgets()
             st.session_state["theme"] = "light" if dark else "dark"
             st.rerun()
 
@@ -339,8 +423,12 @@ def render_nav():
         cols = st.columns(len(pages))
         for col, (key, name, sub) in zip(cols, pages):
             with col:
-                if st.button(f"{name}\n{sub}", key=f"nav_{key}", use_container_width=True,
+                # subtitle is rendered by CSS ::after (two-line pill like index.html);
+                # a "\n" in a Streamlit button label collapses to one truncated line
+                if st.button(name, key=f"nav_{key}", use_container_width=True,
+                             help=f"{name} — {sub}",
                              type="primary" if page == key else "secondary"):
+                    _backup_widgets()
                     st.session_state["page"] = key
                     st.rerun()
 
@@ -365,12 +453,14 @@ def render_case():
                      label_visibility="collapsed",
                      placeholder="Ask anything: a definition, a comparison, or a decision, "
                                  "e.g. 'AI vs SE' or 'Should universities allow AI tools in assignments?'")
-        cols = st.columns(len(EXAMPLES))
-        for col, example in zip(cols, EXAMPLES):
-            with col:
-                if st.button(example, key=f"ex_{example}", use_container_width=True):
-                    st.session_state["question_text"] = example
-                    st.rerun()
+        with st.container(key="adc-examples"):
+            # column widths follow chip text length so full questions fit without truncation
+            cols = st.columns([1.15, 0.55, 1.45, 1.4])
+            for col, example in zip(cols, EXAMPLES):
+                with col:
+                    if st.button(example, key=f"ex_{example}", use_container_width=True):
+                        st.session_state["question_text"] = example
+                        st.rerun()
         st.markdown(f'<div class="adc-mono adc-mute" style="text-align:right;font-size:11px">'
                     f'{len(st.session_state["question_text"])} / 1500</div>', unsafe_allow_html=True)
         if st.session_state.get("ask_warning"):
@@ -795,7 +885,7 @@ def render_ruling():
     with right:
         with st.container(border=True):
             st.markdown(f'<div class="adc-lbl">The judge\'s ruling</div>'
-                        f'<h2 style="margin:6px 0 10px">{esc(headline)}</h2>'
+                        f'<h2 class="adc-verdict-h">{esc(headline)}</h2>'
                         f'<div class="adc-mute">{esc(summary)}</div>', unsafe_allow_html=True)
             cols = st.columns(2)
             with cols[0]:
@@ -900,7 +990,7 @@ def render_direct(result, case):
         caption = "Direct answer from general knowledge — no web research needed."
     with st.container(border=True):
         st.markdown(f'<div class="adc-lbl">Direct answer</div>'
-                    f'<h2 style="margin:6px 0 4px">{esc(result.get("question", "Answer"))}</h2>'
+                    f'<h2 class="adc-verdict-h">{esc(result.get("question", "Answer"))}</h2>'
                     f'<div class="adc-mute" style="font-size:13px">{esc(caption)}</div>',
                     unsafe_allow_html=True)
         if case.get("routing_note"):
@@ -1276,6 +1366,7 @@ def render_tech():
 # Main
 # --------------------------------------------------------------------------
 def main():
+    _restore_widgets()
     inject_css()
     render_header()
     render_nav()
@@ -1294,6 +1385,7 @@ def main():
         render_evidence()
     else:
         render_tech()
+    _backup_widgets()
 
 
 main()
