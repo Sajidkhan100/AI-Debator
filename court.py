@@ -18,7 +18,8 @@ from fact_checker import check_claims, check_structured_claims, normalize, selec
 from llm import ask_llm
 from prompt_loader import load_prompt
 from schemas import (normalize_criteria_detail, parse_advocate_output,
-                     question_type_of, validate_claims)
+                     parse_rebuttal_output, question_type_of, validate_claims,
+                     validate_rebuttals)
 from researcher import build_search_plan, extract_urls, region_code, research
 
 
@@ -726,40 +727,163 @@ def fact_checker_node(state):
 
 
 def followup_research(state):
-    """Targeted extra research ONLY for unverified claims; re-check only when new evidence arrives."""
-    sources, errors = state.get("sources", []), list(state.get("research_errors", []))
-    checks = list(state.get("checks", []))
-    case = state["case"]
+    """Targeted extra research for unsupported claims; ledger IDs stay stable."""
+    sources = list(state.get("sources", []))
+    errors = list(state.get("research_errors", []))
+    ledger = dict(state.get("evidence_ledger") or {})
+    case, criteria = state["case"], criteria_detail_of(state["case"])
     region = region_code(case.get("region", ""))
-    todo = [c for c in checks if c["status"] == "insufficient_evidence"]
+    todo = [c for c in state.get("checks", []) if c["status"] in {"unsupported", "insufficient_evidence"}]
     todo.sort(key=lambda c: 0 if c.get("unsupported_statistic") else 1)
-    queries = []
+    queries, meta = [], {}
     for check in todo[:3]:
-        base = re.sub(r"\[S\d+\]", "", check["claim"])
-        query = clean_query(base + (" statistics official data" if re.search(r"\d", base) else " evidence"),
-                            set(re.findall(r"\b(?:19|20)\d{2}\b", base)), True, case.get("region", ""))
-        check["followup_query"] = query
-        queries.append(query)
+        base = re.sub(r"\[[ES]\d+\]", "", check["claim"])
+        query = clean_query(base + " evidence", set(re.findall(r"\b(?:19|20)\d{2}\b", base)),
+                            True, case.get("region", ""))
+        if query and query not in meta:
+            queries.append(query)
+            meta[query] = {"criterion": check.get("criterion") or "general",
+                           "side_relevance": check.get("side") if check.get("side") in {"A", "B"} else "both"}
+    checks = list(state.get("checks", []))
     if queries:
-        result = research(queries, max_sources=4, per_query=2, region=region)
+        result = research(queries, max_sources=6, per_query=2, region=region,
+                          max_queries=len(queries), query_meta=meta)
         errors.extend(result["errors"])
         sources = merge_sources(sources, result["sources"])
-        try:
-            rechecked = check_claims(state.get("claims", []), sources, previous=checks)
-            checks = _attach_meta(rechecked, state.get("claim_meta", []))
-            for old in todo:
-                for new in checks:
-                    if new["claim"] == old["claim"] and not new.get("reused"):
-                        new["followup_query"] = old.get("followup_query", "")
-        except ValueError:
-            pass
+        ledger = build_ledger(sources, criteria, existing=ledger)
+        checks = check_structured_claims(state.get("claim_meta", []), ledger,
+                                         language=state.get("language", "English"))
     summary = dict(state.get("research_summary") or {})
     summary["n_sources"] = len(sources)
+    summary["evidence_cards"] = len(ledger)
     return {"sources": sources, "research_errors": errors, "checks": checks,
-            "followup_done": True, "research_summary": summary}
+            "evidence_ledger": ledger, "followup_done": True, "research_summary": summary}
+
+
+def _second_research(state):
+    """Limited second research pass (max 3 queries/side) on weakest points."""
+    import settings as _settings
+    case, criteria = state["case"], criteria_detail_of(state["case"])
+    names = {c["id"]: c["name"] for c in criteria}
+    checks = {c["claim_id"]: c for c in state.get("checks", [])}
+    queries, meta = [], {}
+    for side, side_name in (("A", case["side_a"]), ("B", case["side_b"])):
+        weak = [c for c in state.get("structured_claims", [])
+                if c.get("side") != side and checks.get(c.get("claim_id"), {}).get("status")
+                in {"unsupported", "contradicted", "partly_supported"}]
+        for claim in weak[:_settings.SECOND_RESEARCH_QUERIES_PER_SIDE]:
+            query = clean_query(f"{side_name} {names.get(claim.get('criterion'), '')} evidence",
+                                set(), bool(case.get("time_sensitive")), case.get("region", ""))
+            if query and query not in meta:
+                queries.append(query)
+                meta[query] = {"criterion": claim.get("criterion") or "general",
+                               "side_relevance": side}
+    if not queries:
+        return state.get("sources", []), dict(state.get("evidence_ledger") or {}), []
+    result = research(queries, max_sources=8, per_query=2,
+                      region=region_code(case.get("region", "")),
+                      max_queries=len(queries), query_meta=meta)
+    sources = merge_sources(list(state.get("sources", [])), result["sources"])
+    ledger = build_ledger(sources, criteria, existing=dict(state.get("evidence_ledger") or {}))
+    return sources, ledger, result["errors"]
+
+
+def run_rebuttal(side, state):
+    case = state["case"]
+    ledger = state.get("evidence_ledger") or {}
+    checks = {c["claim_id"]: c for c in state.get("checks", [])}
+    opponent_claims = [{**c, "fact_check": checks.get(c.get("claim_id"), {})}
+                       for c in state.get("structured_claims", []) if c.get("side") != side]
+    role = (load_prompt("rebuttal").replace("__SIDE__", side)
+            .replace("__POSITION__", case["side_a"] if side == "A" else case["side_b"])
+            .replace("__OPPONENT__", case["side_b"] if side == "A" else case["side_a"]))
+    task = {"question": state["question"], "criteria": criteria_detail_of(case),
+            "opponent_claims_with_verdicts": opponent_claims,
+            "evidence_by_criterion": evidence_by_criterion(state)}
+    errors, raw = {}, ""
+    for attempt in range(3):
+        request = dict(task)
+        if errors:
+            request["validation_errors"] = errors
+            request["repair_instruction"] = ("Previous output was rejected by code validation. "
+                                             "Fix these errors and return complete corrected JSON.")
+            request["previous_output"] = str(raw)[:4000]
+        raw = ask_llm(role=role, task=json.dumps(request, ensure_ascii=False),
+                      language=state.get("language", "English"), json_mode=True, agent="advocate")
+        try:
+            output = parse_rebuttal_output(raw)
+        except ValueError as exc:
+            errors = {"schema": [str(exc)]}
+            continue
+        valid, errors = validate_rebuttals(
+            output, {c.get("claim_id") for c in opponent_claims}, ledger)
+        if not errors or attempt == 2:
+            return {"rebuttals": valid, "concessions": output.concessions,
+                    "no_evidence_notes": output.no_evidence_notes, "validation_errors": errors}
+    return {"rebuttals": [], "concessions": [], "no_evidence_notes": [],
+            "validation_errors": errors}
+
+
+def rebuttal_round(state):
+    """Round 2+: forced engagement with opponent claims + fact-check verdicts."""
+    done = int(state.get("rebuttal_rounds_done", 0))
+    sources, ledger, errors = (state.get("sources", []),
+                               dict(state.get("evidence_ledger") or {}), [])
+    if done == 0:
+        sources, ledger, errors = _second_research(state)
+    work = {**state, "sources": sources, "evidence_ledger": ledger}
+    case, criteria = state["case"], criteria_detail_of(state["case"])
+    by_id = {c.get("claim_id"): c for c in state.get("structured_claims", [])}
+    results, new_claims, all_rebuttals = {}, [], list(state.get("rebuttals") or [])
+    concessions = dict(state.get("concessions") or {})
+    for side in ("A", "B"):
+        result = run_rebuttal(side, work)
+        results[side] = result
+        concessions[side] = list(concessions.get(side) or []) + result["concessions"]
+        for i, item in enumerate(result["rebuttals"], 1):
+            item = {**item, "side": side}
+            all_rebuttals.append(item)
+            target = by_id.get(item["target_claim_id"], {})
+            new_claims.append({
+                "claim_id": f"{side}R{done + 1}-{i}", "side": side,
+                "criterion": target.get("criterion", "general"),
+                "type": "fact" if item.get("evidence_ids") else "inference",
+                "statement": item["argument"], "text": item["argument"],
+                "evidence_ids": item.get("evidence_ids", []),
+                "sources": item.get("evidence_ids", []),
+                "depends_on": [item["target_claim_id"]],
+                "reasoning": f"Rebuttal ({item['attack_type']}) of {item['target_claim_id']}",
+                "weak_link": False})
+    def render(side):
+        rows = [r for r in all_rebuttals if r.get("side") == side][-len(results[side]["rebuttals"]):] \
+            if results[side]["rebuttals"] else []
+        lines = [f"- **{r['target_claim_id']}** ({r['attack_type']}): {r['argument']} "
+                 + " ".join(f"[{e}]({ledger[e]['url']})" if e in ledger else f"[{e}]"
+                            for e in r.get("evidence_ids", [])) for r in rows]
+        if results[side]["concessions"]:
+            lines.append("*Conceded:* " + "; ".join(results[side]["concessions"]))
+        return "\n".join(lines) or "*No validated rebuttal.*"
+    total = max(1, int(state.get("max_rounds", 2)))
+    entry = {"round": done + 2, "stage": "closing" if done + 2 >= total else "rebuttal",
+             "advocate_a": render("A"), "advocate_b": render("B"),
+             "claims_a": [c for c in new_claims if c["side"] == "A"],
+             "claims_b": [c for c in new_claims if c["side"] == "B"],
+             "concessions_a": results["A"]["concessions"],
+             "concessions_b": results["B"]["concessions"],
+             "answers_a": "", "answers_b": "",
+             "figures_unsupported_a": [], "figures_unsupported_b": []}
+    return {"sources": sources, "evidence_ledger": ledger,
+            "research_errors": list(state.get("research_errors", [])) + errors,
+            "transcript": list(state.get("transcript", [])) + [entry],
+            "structured_claims": list(state.get("structured_claims", [])) + new_claims,
+            "rebuttals": all_rebuttals, "concessions": concessions,
+            "rebuttal_rounds_done": done + 1, "round_number": done + 2}
 
 
 def route_checks(state):
+    if int(state.get("max_rounds", 2)) >= 2 and \
+            int(state.get("rebuttal_rounds_done", 0)) < int(state.get("max_rounds", 2)) - 1:
+        return "rebuttal"
     unverified = [c for c in state.get("checks", []) if c["status"] in {"insufficient_evidence", "unsupported"}]
     if state.get("allow_followup", True) and unverified and not state.get("followup_done"):
         return "research"
@@ -1112,15 +1236,18 @@ def build_court():
     for name, node in (("clerk", clerk), ("researcher", researcher_node), ("direct_answer", direct_answer),
                        ("debate_round", debate_round), ("extract_claims", extract_claims),
                        ("fact_checker", fact_checker_node), ("followup_research", followup_research),
+                       ("rebuttal_round", rebuttal_round),
                        ("corrections", corrections_round), ("judge", judge)):
         graph.add_node(name, node)
     graph.add_edge(START, "clerk")
     graph.add_conditional_edges("clerk", route_case, {"research": "researcher", "direct": "direct_answer"})
     graph.add_conditional_edges("researcher", route_after_research, {"debate": "debate_round", "direct": "direct_answer"})
-    graph.add_conditional_edges("debate_round", route_round, {"continue": "debate_round", "finish": "extract_claims"})
+    graph.add_edge("debate_round", "extract_claims")
     graph.add_edge("extract_claims", "fact_checker")
     graph.add_conditional_edges("fact_checker", route_checks,
-                                {"research": "followup_research", "corrections": "corrections", "judge": "judge"})
+                                {"rebuttal": "rebuttal_round", "research": "followup_research",
+                                 "corrections": "corrections", "judge": "judge"})
+    graph.add_edge("rebuttal_round", "extract_claims")
     graph.add_conditional_edges("followup_research", route_after_checks, {"corrections": "corrections", "judge": "judge"})
     graph.add_edge("corrections", "judge")
     graph.add_edge("judge", END)

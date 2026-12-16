@@ -241,3 +241,49 @@ def parse_advocate_output(raw) -> AdvocateOutput:
     except ValidationError as exc:
         msgs = [f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()]
         raise ValueError("advocate output failed schema validation: " + "; ".join(msgs)) from None
+
+
+class RebuttalItem(BaseModel):
+    target_claim_id: str
+    attack_type: Literal["evidence", "reasoning", "relevance", "omission"]
+    argument: str
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class RebuttalOutput(BaseModel):
+    rebuttals: list[RebuttalItem] = Field(default_factory=list)
+    concessions: list[str] = Field(default_factory=list)
+    no_evidence_notes: list[str] = Field(default_factory=list)
+
+
+def parse_rebuttal_output(raw) -> RebuttalOutput:
+    data = parse_model_json(raw)
+    if "concessions" not in data:
+        raise ValueError("rebuttal output must include a concessions list")
+    try:
+        return RebuttalOutput(**data)
+    except ValidationError as exc:
+        msgs = [f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()]
+        raise ValueError("rebuttal output failed schema validation: " + "; ".join(msgs)) from None
+
+
+def validate_rebuttals(output: RebuttalOutput, opponent_claim_ids: set[str],
+                       ledger: dict) -> tuple[list[dict], dict[str, list[str]]]:
+    """Each rebuttal must target a real opponent claim; cited evidence must exist."""
+    valid, errors = [], {}
+    for i, item in enumerate(output.rebuttals, 1):
+        errs = []
+        if opponent_claim_ids and item.target_claim_id not in opponent_claim_ids:
+            errs.append(f"target_claim_id {item.target_claim_id} is not an opponent claim")
+        if not item.argument.strip():
+            errs.append("argument must not be empty")
+        for eid in item.evidence_ids:
+            if eid not in (ledger or {}):
+                errs.append(f"cited evidence {eid} does not exist in the ledger")
+        if errs:
+            errors[f"rebuttal_{i}"] = errs
+        else:
+            valid.append(item.model_dump())
+    if opponent_claim_ids and not output.rebuttals:
+        errors["rebuttals"] = ["at least one rebuttal targeting an opponent claim is required"]
+    return valid, errors
