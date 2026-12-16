@@ -151,3 +151,93 @@ def question_type_of(case: dict, question: str = "") -> str:
             and case.get("mode") == "debate":
         return "policy"
     return "comparison" if case.get("mode") == "debate" else "concept"
+
+
+class Claim(BaseModel):
+    claim_id: str
+    criterion: str
+    type: Literal["fact", "inference", "opinion"]
+    statement: str
+    evidence_ids: list[str] = Field(default_factory=list)
+    depends_on: list[str] = Field(default_factory=list)
+    reasoning: str = ""
+    weak_link: bool = False
+
+    @field_validator("statement")
+    @classmethod
+    def _statement_nonempty(cls, value: str) -> str:
+        if not str(value).strip():
+            raise ValueError("statement must not be empty")
+        return str(value).strip()
+
+
+class AdvocateOutput(BaseModel):
+    claims: list[Claim] = Field(default_factory=list)
+    no_evidence_notes: list[str] = Field(default_factory=list)
+    concessions: list[str] = Field(default_factory=list)
+
+
+def validate_claims(output: AdvocateOutput, ledger: dict, criteria_ids: set[str],
+                    side: str = "") -> tuple[list[dict], dict[str, list[str]]]:
+    """Code-enforced claim rules. Returns (valid claim dicts, errors by claim_id).
+
+    Rejection rules: fact claim without evidence_ids; cited ID not in the
+    ledger; cited card criterion != claim criterion without explicit
+    "Weak link: ..." reasoning; inference without depends_on; unknown
+    criterion; duplicate/wrong-side claim_id; depends_on unknown claim.
+    """
+    errors: dict[str, list[str]] = {}
+    valid: list[dict] = []
+    seen: set[str] = set()
+    all_ids = {c.claim_id for c in output.claims}
+    for claim in output.claims:
+        errs: list[str] = []
+        if claim.claim_id in seen:
+            errs.append(f"duplicate claim_id {claim.claim_id}")
+        seen.add(claim.claim_id)
+        if side and not re.fullmatch(rf"{side}\d+", claim.claim_id):
+            errs.append(f"claim_id {claim.claim_id} must look like {side}1, {side}2, ...")
+        if criteria_ids and claim.criterion not in criteria_ids:
+            errs.append(f"criterion {claim.criterion} is not one of {sorted(criteria_ids)}")
+        if claim.type == "fact" and not claim.evidence_ids:
+            errs.append("fact claim has no evidence_ids; cite a ledger card or move it to no_evidence_notes")
+        weak = False
+        for eid in claim.evidence_ids:
+            card = (ledger or {}).get(eid)
+            if card is None:
+                errs.append(f"cited evidence {eid} does not exist in the ledger")
+            elif card.get("criterion") != claim.criterion:
+                if claim.reasoning.strip().casefold().startswith("weak link:"):
+                    weak = True
+                else:
+                    errs.append(
+                        f"cited card {eid} is for criterion {card.get('criterion')}, not "
+                        f"{claim.criterion}; use a card for this criterion or start reasoning "
+                        "with 'Weak link:' and explain the connection")
+        if claim.type == "inference" and not claim.depends_on:
+            errs.append("inference claim has no depends_on; list the claim_ids it follows from")
+        for dep in claim.depends_on:
+            if dep not in all_ids:
+                errs.append(f"depends_on {dep} is not a claim in this output")
+            if dep == claim.claim_id:
+                errs.append("a claim cannot depend on itself")
+        if errs:
+            errors[claim.claim_id] = errs
+        else:
+            data = claim.model_dump()
+            data["weak_link"] = weak
+            data["side"] = side
+            # Backward-compatible aliases for older UI/rendering code.
+            data["text"] = claim.statement
+            data["sources"] = list(claim.evidence_ids)
+            valid.append(data)
+    return valid, errors
+
+
+def parse_advocate_output(raw) -> AdvocateOutput:
+    data = parse_model_json(raw)
+    try:
+        return AdvocateOutput(**data)
+    except ValidationError as exc:
+        msgs = [f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()]
+        raise ValueError("advocate output failed schema validation: " + "; ".join(msgs)) from None
