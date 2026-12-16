@@ -13,9 +13,10 @@ from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
+from evidence import build_ledger, insufficient_criteria
 from fact_checker import check_claims, normalize, select_excerpts
 from llm import ask_llm
-from researcher import extract_urls, region_code, research
+from researcher import build_search_plan, extract_urls, region_code, research
 
 
 class CourtState(TypedDict, total=False):
@@ -37,6 +38,12 @@ class CourtState(TypedDict, total=False):
     conclusion_mode: str
     request_mode: str
     followup_done: bool
+    evidence_ledger: dict
+    structured_claims: list
+    rebuttals: list
+    concessions: dict
+    run_log: list
+    rebuttal_rounds_done: int
     # user options
     region: str
     user_context: str
@@ -474,28 +481,69 @@ def summarize_research(result_list, errors, sources, queries):
             "queries": list(queries)}
 
 
+def criteria_detail_of(case):
+    """Weighted criteria objects; synthesised from plain names for old cases."""
+    detail = case.get("criteria_detail")
+    if isinstance(detail, list) and detail:
+        return detail
+    names = case.get("criteria") or []
+    if not names:
+        return [{"id": "general", "name": "General evidence", "weight": 1.0,
+                 "search_queries": {"A": [], "B": []}}]
+    weight = round(1.0 / len(names), 4)
+    return [{"id": f"c{i + 1}", "name": name, "weight": weight,
+             "search_queries": {"A": [], "B": []}} for i, name in enumerate(names)]
+
+
 def researcher_node(state):
     case = state["case"]
     max_sources = int(state.get("max_sources", 8))
     region = region_code(case.get("region", ""))
     errors, sources = [], []
+    criteria = criteria_detail_of(case)
 
     if case.get("urls"):
         result = research([], max_sources=4, urls=case["urls"])
+        queries_used = []
     else:
-        queries = case["research_queries"]
-        per_query = max(1, min(3, math.ceil(max_sources / max(1, len(queries)))))
-        result = research(queries, max_sources=max_sources, per_query=per_query, region=region)
+        # Separate searches per criterion per side + adversarial queries.
+        plan = build_search_plan(criteria, case.get("side_a", ""), case.get("side_b", ""),
+                                 question=state["question"])
+        if case.get("mode") != "debate" and case.get("research_queries"):
+            plan = [{"query": q, "criterion": "general", "side_relevance": "both"}
+                    for q in case["research_queries"]]
+        queries_used = [p["query"] for p in plan] or case.get("research_queries", [])
+        query_meta = {p["query"]: {"criterion": p["criterion"],
+                                   "side_relevance": p["side_relevance"]} for p in plan}
+        per_query = 2
+        result = research(queries_used, max_sources=max_sources, per_query=per_query,
+                          region=region, max_queries=len(queries_used) or 6,
+                          query_meta=query_meta)
         if not result["sources"] and result["search_failures"]:       # one broader retry
             retry = research([case["issue"]], max_sources=max_sources, per_query=3, region=region)
             result["errors"] += retry["errors"]
             result["sources"] = retry["sources"]
             result["search_log"] += retry["search_log"]
     sources = merge_sources([], result["sources"])
+    # merge_sources renumbers S ids; criterion/side tags ride along in the dicts.
+    for source in sources:
+        if not source.get("criterion"):
+            source["criterion"] = "general"
+            source["side_relevance"] = source.get("side_relevance") or "both"
+    ledger = build_ledger(sources, criteria)
     errors.extend(result["errors"])
-    summary = summarize_research(result, errors, sources, case.get("research_queries", []))
+    summary = summarize_research(result, errors, sources, queries_used)
     summary["search_log"] = result.get("search_log", [])
-    return {"sources": sources, "research_errors": errors, "research_summary": summary}
+    summary["evidence_cards"] = len(ledger)
+    summary["insufficient_criteria"] = insufficient_criteria(ledger, criteria)
+    if summary["insufficient_criteria"] and case.get("mode") == "debate":
+        names = {c["id"]: c["name"] for c in criteria}
+        summary["notes"].append(
+            "Insufficient evidence for: " + ", ".join(
+                names.get(cid, cid) for cid in summary["insufficient_criteria"])
+            + ". No argument will be invented for these criteria.")
+    return {"sources": sources, "research_errors": errors, "research_summary": summary,
+            "evidence_ledger": ledger}
 
 
 # ==========================================================================

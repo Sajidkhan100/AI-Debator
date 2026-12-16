@@ -334,9 +334,55 @@ def region_code(region_text):
     return next((code for word, code in REGIONS.items() if word in text), None)
 
 
-def research(queries, max_sources=4, urls=None, per_query=2, region=None):
+def build_search_plan(criteria, side_a="", side_b="", question=""):
+    """Separate searches per criterion per side + one adversarial query per side.
+
+    criteria: list of dicts {id, name, search_queries: {A: [...], B: [...]}} or
+    plain names.  Returns [{query, criterion, side_relevance}, ...] capped by
+    settings.MAX_SEARCH_QUERIES.  Adversarial queries look for weaknesses of
+    each side so the ledger is not one-sided by construction.
+    """
+    import settings as _settings
+
+    plan, seen = [], set()
+
+    def add(query, criterion, side):
+        query = " ".join(str(query or "").split()).strip()
+        if query and query.casefold() not in seen:
+            seen.add(query.casefold())
+            plan.append({"query": query, "criterion": criterion, "side_relevance": side})
+
+    sides = [("A", side_a), ("B", side_b)] if side_a and side_b else [("both", side_a or question)]
+    for crit in criteria or []:
+        if isinstance(crit, dict):
+            cid, name = crit.get("id") or "general", crit.get("name") or crit.get("id") or ""
+            queries = crit.get("search_queries") or {}
+        else:
+            cid, name, queries = str(crit), str(crit), {}
+        for side_key, side_name in sides:
+            supplied = []
+            if isinstance(queries, dict):
+                supplied = queries.get(side_key) or queries.get(side_key.lower()) or []
+            elif isinstance(queries, list):
+                supplied = queries
+            if supplied:
+                for q in supplied[:1]:
+                    add(q, cid, side_key if side_key in {"A", "B"} else "both")
+            elif side_name:
+                add(f"{side_name} {name}", cid, side_key if side_key in {"A", "B"} else "both")
+    for side_key, side_name in sides:
+        if side_name and side_key in {"A", "B"}:
+            add(f"{side_name} weaknesses limitations", "adversarial", side_key)
+    return plan[:_settings.MAX_SEARCH_QUERIES]
+
+
+def research(queries, max_sources=4, urls=None, per_query=2, region=None,
+             max_queries=6, query_meta=None):
     """Collect candidate evidence. Signature stays compatible with the old version.
 
+    query_meta optionally maps a query string to {criterion, side_relevance}
+    (from build_search_plan); those tags travel onto each fetched source so
+    evidence cards keep their criterion/side link.
     Returns {status, sources, errors, search_log, search_failures, extraction_failures}.
     """
     if not 1 <= max_sources <= 16:
@@ -373,10 +419,12 @@ def research(queries, max_sources=4, urls=None, per_query=2, region=None):
             "quality_score": quality["score"],
             "quality_reason": quality["reason"],
             "search_provider": result.get("_provider", "direct_url"),
+            "criterion": (query_meta or {}).get(query, {}).get("criterion"),
+            "side_relevance": (query_meta or {}).get(query, {}).get("side_relevance"),
         })
         return True
 
-    plan = [None] if urls else list(queries)[:6]
+    plan = [None] if urls else list(queries)[:max_queries]
     for position, query in enumerate(plan):
         if len(sources) >= max_sources or attempted >= max_attempts:
             break
