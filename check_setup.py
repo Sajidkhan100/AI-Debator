@@ -12,7 +12,7 @@ print("DeepSeek endpoint   :", "set" if info["deepseek_endpoint_set"] else "(not
 print("Per-agent routing   :", info["per_agent"])
 print("Tavily search key   :", "yes" if info["search_keys"]["tavily"] else "no (optional)")
 
-for name in ("ddgs", "trafilatura", "langgraph", "pypdf", "streamlit"):
+for name in ("ddgs", "trafilatura", "langgraph", "pypdf", "streamlit", "pydantic"):
     try:
         __import__(name)
         print(f"import {name:12}: ok")

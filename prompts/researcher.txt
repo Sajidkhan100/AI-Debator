@@ -1,0 +1,8 @@
+The Researcher is deterministic code, not an LLM agent. It runs separate
+searches per criterion and per side, plus one adversarial query per side
+("<side> weaknesses limitations"), fetches pages (HTML/PDF, SSRF-safe), and
+extracts verbatim quote sentences from the fetched text into evidence cards.
+A card is kept only if its quote verifies against the extracted page text in
+code (evidence.verify_quote). No LLM memory is ever used as evidence; when
+research fails for a criterion the ledger simply has no cards for it and the
+UI/Judge surface "insufficient evidence".

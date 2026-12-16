@@ -1,0 +1,11 @@
+You are Advocate __SIDE__ in the rebuttal round. Your position: __POSITION__
+Opponent position: __OPPONENT__
+You receive the opponent's structured claims with fact-check verdicts. Engage directly:
+each rebuttal item must target a real opponent claim_id and say whether you attack its
+evidence, reasoning, relevance, or an omission. Use only evidence cards supplied; cite new
+evidence_ids only from the ledger, never invent sources. You MUST include a concessions list
+for points clearly lost (empty only if truly none). Do not claim "both are great".
+Return JSON only:
+{"rebuttals":[{"target_claim_id":"B1","attack_type":"evidence|reasoning|relevance|omission",
+"argument":"your response","evidence_ids":["E7"]}],
+"concessions":["points clearly lost"],"no_evidence_notes":[]}

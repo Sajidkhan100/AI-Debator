@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI Debate Court</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,700;1,9..144,500&family=Instrument+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#0D0F13;--bg2:#13161C;--panel:rgba(24,28,36,.74);--line:rgba(237,230,214,.13);--seg:rgba(0,0,0,.28);
+  --text:#EDE6D6;--mute:#9A9686;--brass:#D9AE55;--onbrass:#1A1405;
+  --a:#33C9BC;--a-bg:rgba(51,201,188,.13);--b:#E36FB4;--b-bg:rgba(227,111,180,.13);
+  --ok:#86C954;--warn:#EBBB3F;--bad:#F06363;--grey:#8E929B;
+}
+[data-theme="light"]{
+  --bg:#F3EEE3;--bg2:#FBF8F1;--panel:rgba(255,252,245,.82);--line:rgba(27,26,23,.14);--seg:rgba(27,26,23,.07);
+  --text:#1D1B17;--mute:#6C675A;--brass:#9A6C10;--onbrass:#FFF8E6;
+  --a:#0A7E77;--a-bg:rgba(10,126,119,.1);--b:#A62D7C;--b-bg:rgba(166,45,124,.09);
+  --ok:#3E8A1E;--warn:#A87607;--bad:#C23030;--grey:#6F737C;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 'Instrument Sans',system-ui,sans-serif;min-height:100vh;overflow-x:hidden;transition:background .4s}
+.serif{font-family:'Fraunces',Georgia,serif}
+.mono{font-family:'IBM Plex Mono',monospace}
+button{font:inherit;color:inherit;cursor:pointer}
+h1,h2,h3,p{margin:0}
+svg{flex:none}
+
+/* ---------- animated chamber background ---------- */
+#bg{position:fixed;inset:0;z-index:0;pointer-events:none}
+.orb{position:fixed;z-index:0;pointer-events:none;border-radius:50%;filter:blur(110px);width:520px;height:520px;opacity:.28;top:18%}
+.orb.a{left:-230px;background:var(--a);animation:da 16s ease-in-out infinite alternate}
+.orb.b{right:-230px;background:var(--b);animation:db 16s ease-in-out infinite alternate}
+@keyframes da{to{transform:translateX(150px) scale(1.15)}}
+@keyframes db{to{transform:translateX(-150px) scale(1.15)}}
+.seam{position:fixed;z-index:0;pointer-events:none;left:50%;top:0;bottom:0;width:1px;
+  background:repeating-linear-gradient(180deg,var(--brass) 0 6px,transparent 6px 16px);opacity:.28;animation:seam 5s ease-in-out infinite}
+@keyframes seam{50%{opacity:.08}}
+.paper{position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.5;
+  background-image:repeating-linear-gradient(180deg,transparent 0 31px,var(--line) 31px 32px);
+  -webkit-mask-image:radial-gradient(ellipse at 50% 0%,#000,transparent 70%);mask-image:radial-gradient(ellipse at 50% 0%,#000,transparent 70%)}
+
+/* ---------- layout ---------- */
+.shell{position:relative;z-index:2;max-width:1120px;margin:0 auto;padding:0 20px 130px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:22px 0 4px}
+.brand{display:flex;align-items:center;gap:12px}
+.mark{width:42px;height:42px;border-radius:12px;border:1px solid var(--brass);display:grid;place-items:center;color:var(--brass);background:rgba(217,174,85,.08)}
+.brand b{font-family:'Fraunces',serif;font-size:21px;letter-spacing:.01em}
+.brand small{display:block;font:500 10px 'IBM Plex Mono',monospace;letter-spacing:.26em;color:var(--mute)}
+.docket{font:500 11px 'IBM Plex Mono',monospace;color:var(--mute);border:1px dashed var(--line);border-radius:999px;padding:6px 12px}
+.iconbtn{width:40px;height:40px;border-radius:12px;border:1px solid var(--line);background:var(--panel);display:grid;place-items:center;transition:.2s}
+.iconbtn:hover{border-color:var(--brass);color:var(--brass)}
+
+.tabs{position:sticky;top:8px;z-index:30;display:flex;gap:6px;overflow-x:auto;padding:8px;margin:16px 0 24px;background:var(--panel);
+  backdrop-filter:blur(16px);border:1px solid var(--line);border-radius:20px;scrollbar-width:none}
+.tab{flex:1 0 auto;min-width:118px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;padding:10px 14px;border-radius:13px;
+  border:1px solid transparent;background:transparent;color:var(--mute);text-align:left;transition:.2s;position:relative}
+.tab .t1{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px;color:var(--text)}
+.tab small{font:400 10.5px 'IBM Plex Mono',monospace;letter-spacing:.04em}
+.tab:hover{border-color:var(--line);background:rgba(127,127,127,.07)}
+.tab.on{border-color:var(--brass);background:rgba(217,174,85,.12)}
+.tab.on .t1{color:var(--brass)}
+.tab.off{display:none}
+.tab .dot{position:absolute;top:9px;right:10px;width:8px;height:8px;border-radius:50%;background:var(--brass);display:none;animation:pulse 1.6s infinite}
+.tab.new .dot{display:block}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(217,174,85,.6)}80%,100%{box-shadow:0 0 0 10px transparent}}
+
+.pane{display:none;animation:rise .5s both}
+.pane.on{display:block}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+
+.card{position:relative;background:var(--panel);backdrop-filter:blur(12px);border:1px solid var(--line);border-radius:20px;padding:22px}
+.card.fr::before{content:"";position:absolute;inset:5px;border:1px solid var(--line);border-radius:15px;pointer-events:none}
+.card+.card,.card+.row,.row+.card{margin-top:16px}
+.lbl{font:500 11px 'IBM Plex Mono',monospace;letter-spacing:.16em;text-transform:uppercase;color:var(--brass)}
+.mute{color:var(--mute)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.row{display:grid;gap:12px}
+.r4{grid-template-columns:repeat(4,1fr)}
+.sa{--c:var(--a);--cb:var(--a-bg)}.sb{--c:var(--b);--cb:var(--b-bg)}
+
+.btn{display:inline-flex;align-items:center;gap:8px;padding:9px 15px;border-radius:12px;border:1px solid var(--line);background:transparent;font-weight:500;font-size:13.5px;transition:.2s}
+.btn:hover{border-color:var(--brass);color:var(--brass)}
+.btn.pri{background:var(--brass);color:var(--onbrass);border-color:var(--brass);font-weight:600;padding:13px 24px;font-size:15px;position:relative;overflow:hidden}
+.btn.pri:hover{color:var(--onbrass);transform:translateY(-2px);box-shadow:0 12px 30px rgba(217,174,85,.32)}
+.btn.pri::after{content:"";position:absolute;top:0;left:-70%;width:40%;height:100%;background:rgba(255,255,255,.35);transform:skewX(-20deg);animation:shine 4s infinite}
+@keyframes shine{to{left:140%}}
+.btn.sm{padding:6px 11px;font-size:12.5px;border-radius:10px}
+.more{color:var(--brass);background:none;border:0;padding:0;font-weight:500;font-size:13px;display:inline-flex;gap:4px;align-items:center;margin-top:6px}
+.more:hover{text-decoration:underline}
+
+.clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.open>.clamp{-webkit-line-clamp:unset;display:block}
+.xp-body{display:grid;grid-template-rows:0fr;transition:grid-template-rows .35s}
+.xp-body>div{overflow:hidden}
+.open>.xp-body{grid-template-rows:1fr}
+.chev{transition:.3s}.open>[data-xp] .chev{transform:rotate(180deg)}
+
+.seg{display:inline-flex;flex-wrap:wrap;gap:4px;background:var(--seg);padding:4px;border-radius:13px}
+.seg button{border:0;background:transparent;border-radius:10px;padding:8px 13px;font-size:13px;color:var(--mute);transition:.2s}
+.seg button:hover{color:var(--text)}
+.seg button.on{background:var(--brass);color:var(--onbrass);font-weight:600}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font:500 11.5px 'IBM Plex Mono',monospace;border:1px solid var(--line);background:rgba(127,127,127,.07)}
+.pill.ok{color:var(--ok);border-color:currentColor;background:transparent}
+.pill.warn{color:var(--warn);border-color:currentColor;background:transparent}
+.pill.bad{color:var(--bad);border-color:currentColor;background:transparent}
+.pill.grey{color:var(--grey);border-color:currentColor;background:transparent}
+.pill.a{color:var(--a);background:var(--a-bg);border-color:transparent}
+.pill.b{color:var(--b);background:var(--b-bg);border-color:transparent}
+.cite{font:500 11.5px 'IBM Plex Mono',monospace;color:var(--brass);background:rgba(217,174,85,.1);border:1px solid rgba(217,174,85,.4);border-radius:7px;padding:2px 8px;transition:.15s}
+.cite:hover{background:var(--brass);color:var(--onbrass)}
+
+textarea,input[type=text]{width:100%;background:var(--seg);border:1px solid var(--line);border-radius:14px;color:var(--text);padding:14px 16px;font:inherit;outline:none;transition:.2s}
+textarea:focus,input:focus{border-color:var(--brass);box-shadow:0 0 0 4px rgba(217,174,85,.15)}
+input[type=range]{width:100%;accent-color:var(--brass)}
+.sw{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line);font-size:13.5px}
+.sw input{appearance:none;width:42px;height:24px;border-radius:999px;background:var(--seg);border:1px solid var(--line);position:relative;cursor:pointer;transition:.2s;flex:none}
+.sw input::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--mute);transition:.2s}
+.sw input:checked{background:rgba(217,174,85,.3);border-color:var(--brass)}
+.sw input:checked::after{left:20px;background:var(--brass)}
+
+/* ---------- case tab ---------- */
+.hero{text-align:center;padding:26px 0 26px}
+.hero h1{font:700 clamp(34px,6vw,62px)/1.04 'Fraunces',serif;letter-spacing:-.02em}
+.hero h1 em{font-style:italic;color:var(--brass);font-weight:500}
+.hero p{max-width:560px;margin:14px auto 0;color:var(--mute);font-size:16px}
+.tag{font:500 11px 'IBM Plex Mono',monospace;letter-spacing:.34em;color:var(--mute);margin-bottom:14px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}
+.chip{border:1px solid var(--line);background:rgba(127,127,127,.06);border-radius:999px;padding:6px 13px;font-size:13px;transition:.2s}
+.chip:hover{border-color:var(--brass);color:var(--brass);transform:translateY(-2px)}
+.setgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:16px}
+.setgrid .card{padding:18px}
+.field{margin-top:14px}.field>label{display:block;font-size:12px;color:var(--mute);margin-bottom:6px}
+.sliderrow{display:flex;align-items:center;gap:12px}.sliderrow b{min-width:24px;text-align:right;font-family:'Fraunces',serif;font-size:18px}
+.bench{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-top:16px}
+.seat{border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:14px 10px;text-align:center;transition:.2s}
+.seat:hover{border-color:var(--brass);transform:translateY(-3px)}
+.seat i{display:grid;place-items:center;width:40px;height:40px;margin:0 auto 8px;border-radius:50%;border:1px solid var(--c,var(--brass));color:var(--c,var(--brass));font-style:normal;font:700 16px 'Fraunces',serif}
+.seat b{display:block;font-size:13px}.seat small{color:var(--mute);font-size:11.5px}
+.alert{display:flex;gap:12px;align-items:flex-start;padding:14px 16px;border-radius:14px;border:1px solid currentColor;margin-bottom:16px}
+.alert.bad{color:var(--bad);background:rgba(240,99,99,.08)}.alert.warn{color:var(--warn);background:rgba(235,187,63,.08)}
+.alert div{color:var(--text);flex:1;font-size:14px}
+.shake{animation:shake .4s}@keyframes shake{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+
+/* ---------- live tab ---------- */
+.rail{--p:0%;position:relative;display:grid;gap:6px;padding:10px 0 4px}
+.rail::before{content:"";position:absolute;left:6%;right:6%;top:36px;height:3px;border-radius:3px;background:var(--seg)}
+.rail::after{content:"";position:absolute;left:6%;top:36px;height:3px;border-radius:3px;background:var(--brass);width:calc(88% * var(--p)/100);max-width:88%;transition:width 1s}
+.node{position:relative;z-index:1;text-align:center;font-size:12.5px;color:var(--mute)}
+.node i{display:grid;place-items:center;width:54px;height:54px;border-radius:50%;margin:0 auto 8px;background:var(--bg2);border:2px solid var(--line);font-style:normal;font:700 17px 'Fraunces',serif;transition:.4s}
+.node.run i{border-color:var(--brass);color:var(--brass);animation:pulse 1.5s infinite}
+.node.done i{background:var(--brass);border-color:var(--brass);color:var(--onbrass)}
+.node.fail i{background:var(--bad);border-color:var(--bad);color:#fff}
+.node.run,.node.done{color:var(--text)}
+.nowcard{display:flex;gap:16px;align-items:center;margin-top:22px;padding:16px 18px;border-radius:16px;background:var(--seg)}
+.feed{list-style:none;margin:0;padding:0}
+.feed li{display:flex;gap:12px;padding:12px 0;border-top:1px solid var(--line);font-size:13.5px;animation:rise .4s both}
+.feed li:first-child{border-top:0}.feed b{min-width:96px}
+.spin{width:22px;height:22px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--brass);animation:sp 1s linear infinite;flex:none}
+@keyframes sp{to{transform:rotate(360deg)}}
+
+/* ---------- ruling ---------- */
+.verdictcard{display:grid;grid-template-columns:230px 1fr;gap:24px;align-items:center}
+.verdictcard svg.sc{width:100%;height:auto;overflow:visible}
+.beam{transform-origin:120px 30px;animation:tilt 2.2s cubic-bezier(.3,1.6,.5,1) .4s both}
+.pn{animation:untilt 2.2s cubic-bezier(.3,1.6,.5,1) .4s both}.pn.l{transform-origin:20px 30px}.pn.r{transform-origin:220px 30px}
+@keyframes tilt{from{transform:rotate(0)}to{transform:rotate(var(--t))}}
+@keyframes untilt{from{transform:rotate(0)}to{transform:rotate(calc(var(--t)*-1))}}
+.verdictcard h2{font:600 clamp(22px,3.2vw,30px)/1.2 'Fraunces',serif;margin:6px 0 10px}
+.tile{padding:16px 18px;border-radius:16px;border:1px solid var(--line);background:var(--panel)}
+.tile .lbl{color:var(--mute);font-size:10px}
+.tile b{display:block;font:600 24px 'Fraunces',serif;margin:6px 0 2px}
+.tile.sa b{color:var(--a)}.tile.sb b{color:var(--b)}
+.crit{padding:14px 0;border-top:1px solid var(--line)}.crit:first-of-type{border-top:0}
+.crit>button{all:unset;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,2fr) 20px;gap:16px;align-items:center;width:100%;cursor:pointer}
+.crit b{font-weight:600;font-size:14px;display:block}.crit small{color:var(--mute);font:400 11px 'IBM Plex Mono',monospace}
+.bars{display:grid;gap:6px}
+.bar{display:flex;align-items:center;gap:10px;font:500 12px 'IBM Plex Mono',monospace}
+.bar span{flex:1;height:9px;border-radius:9px;background:var(--seg);overflow:hidden}
+.bar span i{display:block;height:100%;border-radius:9px;background:var(--c);width:var(--w);animation:grow 1.1s cubic-bezier(.2,.8,.2,1) both}
+@keyframes grow{from{width:0}}
+.bar em{font-style:normal;min-width:26px;text-align:right;color:var(--c)}
+.bar.sa,.bar.sb{--c:var(--c)}
+.bar.sa{--c:var(--a)}.bar.sb{--c:var(--b)}
+.just{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding-top:12px;font-size:13.5px}
+.just div{padding:12px 14px;border-radius:12px;background:var(--cb);border-left:3px solid var(--c)}
+
+/* ---------- debate ---------- */
+.subnav{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px;align-items:center}
+.vs{display:grid;grid-template-columns:1fr 1fr;gap:16px;position:relative}
+.vs::after{content:"vs";position:absolute;left:50%;top:22px;transform:translateX(-50%);width:38px;height:38px;border-radius:50%;background:var(--bg2);border:1px solid var(--brass);color:var(--brass);display:grid;place-items:center;font:italic 500 15px 'Fraunces',serif;z-index:2}
+.side{border:1px solid var(--line);border-radius:20px;background:var(--panel);overflow:hidden}
+.side>header{display:flex;align-items:center;gap:10px;padding:14px 18px;background:var(--cb);border-bottom:1px solid var(--line)}
+.side>header i{width:30px;height:30px;border-radius:50%;background:var(--c);color:var(--bg);display:grid;place-items:center;font:700 14px 'Fraunces',serif;font-style:normal}
+.side>header b{color:var(--c);font-family:'Fraunces',serif;font-size:17px}
+.claim{padding:14px 18px;border-top:1px solid var(--line);border-left:3px solid transparent;transition:.2s}
+.claim:first-of-type{border-top:0}
+.claim:hover{border-left-color:var(--c);background:var(--cb)}
+.claim .hd{display:flex;gap:8px;align-items:center;margin-bottom:7px;flex-wrap:wrap}
+.cid{font:700 12px 'IBM Plex Mono',monospace;color:var(--c);background:var(--cb);padding:2px 8px;border-radius:7px}
+.claim p{font-size:14.5px}
+.claim .sub{margin-top:8px;font-size:13px;color:var(--mute)}
+.attack{padding:14px 18px;border-top:1px solid var(--line);font-size:14px}
+.attack .hd{display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap}
+.arrow{color:var(--brass);font:500 12px 'IBM Plex Mono',monospace}
+
+/* ---------- checks / evidence / tech ---------- */
+.chk{border:1px solid var(--line);background:var(--panel);border-radius:16px;margin-bottom:10px;overflow:hidden}
+.chk>button{all:unset;display:grid;grid-template-columns:34px 1fr auto 20px;gap:12px;align-items:center;padding:14px 16px;width:100%;box-sizing:border-box;cursor:pointer}
+.chk>button:hover{background:rgba(127,127,127,.06)}
+.chk .st{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;border:1.5px solid currentColor}
+.chk .body{padding:4px 18px 18px;font-size:14px}
+blockquote{margin:10px 0;padding:12px 16px;border-left:3px solid var(--brass);background:rgba(217,174,85,.07);font:italic 500 15px/1.55 'Fraunces',serif;border-radius:0 12px 12px 0}
+.egrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:14px}
+.ev{border:1px solid var(--line);background:var(--panel);border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:10px;transition:.2s}
+.ev:hover{border-color:var(--brass);transform:translateY(-3px)}
+.ev h3{font:600 15px/1.35 'Instrument Sans',sans-serif}
+.ev .id{font:700 13px 'IBM Plex Mono',monospace;color:var(--brass)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{font:500 10.5px 'IBM Plex Mono',monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+td{padding:10px;border-bottom:1px solid var(--line)}
+.scroll{overflow-x:auto}
+.src{border:1px solid var(--line);border-radius:16px;margin-bottom:10px;background:var(--panel)}
+.src>button{all:unset;display:flex;gap:12px;align-items:center;padding:14px 16px;width:100%;box-sizing:border-box;cursor:pointer}
+.src>button b{flex:1}
+.src .body{padding:0 18px 16px;font-size:13.5px}
+.src pre{white-space:pre-wrap;background:var(--seg);border-radius:12px;padding:12px;font:400 12px/1.6 'IBM Plex Mono',monospace;max-height:140px;overflow:auto;margin:10px 0 0}
+.metric{padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--panel)}
+.metric b{display:block;font:600 26px 'Fraunces',serif;margin-top:4px}
+.empty{text-align:center;padding:44px 20px;color:var(--mute)}
+.empty b{display:block;font:600 20px 'Fraunces',serif;color:var(--text);margin-bottom:6px}
+
+/* ---------- drawer ---------- */
+.ov{position:fixed;inset:0;z-index:60;background:rgba(4,5,7,.62);backdrop-filter:blur(5px);display:none;justify-content:flex-end}
+.ov.open{display:flex}
+.dw{width:min(580px,100%);height:100%;background:var(--bg2);border-left:1px solid var(--line);padding:26px;overflow:auto;animation:slide .35s cubic-bezier(.2,.8,.2,1)}
+@keyframes slide{from{transform:translateX(60px);opacity:0}}
+.dw h2{font:600 26px/1.2 'Fraunces',serif;margin:6px 0 14px}
+.dw h3{font:500 11px 'IBM Plex Mono',monospace;letter-spacing:.14em;text-transform:uppercase;color:var(--brass);margin:20px 0 6px}
+.dw ul{margin:0;padding-left:18px}.dw li{margin:5px 0}
+.dock{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:40;display:flex;align-items:center;gap:8px;padding:8px 10px 8px 14px;border-radius:18px;
+  background:var(--panel);backdrop-filter:blur(16px);border:1px solid var(--line);max-width:calc(100% - 24px);overflow-x:auto}
+.dock .lbl{white-space:nowrap;color:var(--mute);font-size:10px}
+.dock .seg button{padding:6px 11px;font-size:12.5px;white-space:nowrap}
+
+@media(max-width:860px){
+  .setgrid,.grid2,.verdictcard,.vs,.just{grid-template-columns:1fr}
+  .r4{grid-template-columns:1fr 1fr}.bench{grid-template-columns:repeat(2,1fr)}
+  .vs::after{display:none}.crit>button{grid-template-columns:1fr 20px}.crit .bars{grid-column:1/-1;order:3}
+  .rail{grid-template-columns:1fr!important}.rail::before,.rail::after{display:none}
+  .node{display:flex;align-items:center;gap:12px;text-align:left}.node i{margin:0}
+  .verdictcard svg.sc{max-width:200px;margin:0 auto}.docket{display:none}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="bg"></canvas><div class="orb a"></div><div class="orb b"></div><div class="seam"></div><div class="paper"></div>
+
+<div class="shell">
+  <header class="top">
+    <div class="brand">
+      <div class="mark"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M6 21h12M5 7h14M5 7l-3 7a3 3 0 006 0zM19 7l-3 7a3 3 0 006 0z"/></svg></div>
+      <div><b>AI Debate Court</b><small>INTELLIGENCE • REASONING • JUSTICE</small></div>
+    </div>
+    <div style="display:flex;gap:10px;align-items:center">
+      <span class="docket">CASE No. 0417 · SAMPLE DATA</span>
+      <button class="iconbtn" id="themeBtn" aria-label="Toggle light or dark theme"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabs" aria-label="Court sections"></nav>
+
+  <main>
+    <section class="pane on" id="pane-case"></section>
+    <section class="pane" id="pane-live"></section>
+    <section class="pane" id="pane-ruling"></section>
+    <section class="pane" id="pane-debate"></section>
+    <section class="pane" id="pane-checks"></section>
+    <section class="pane" id="pane-evidence"></section>
+    <section class="pane" id="pane-tech"></section>
+  </main>
+</div>
+
+<div class="dock" aria-label="Preview state switcher">
+  <span class="lbl">Preview state</span>
+  <div class="seg" id="dock"></div>
+</div>
+<div class="ov" id="ov"><div class="dw" id="dw"></div></div>
+
+<script>
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const P={
+ scale:'<path d="M12 3v18M6 21h12M5 7h14M5 7l-3 7a3 3 0 006 0zM19 7l-3 7a3 3 0 006 0z"/>',
+ clip:'<path d="M9 4h6v3H9zM7 5H5v16h14V5h-2M8 12h8M8 16h5"/>',
+ search:'<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
+ shield:'<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5L16 9.5"/>',
+ swap:'<path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/>',
+ check:'<path d="M5 12l5 5L20 7"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',
+ alert:'<path d="M12 3l10 18H2zM12 10v5M12 18v.01"/>',dot:'<circle cx="12" cy="12" r="4"/>',
+ chev:'<path d="M6 9l6 6 6-6"/>',link:'<path d="M10 14a4 4 0 005.6 0l3-3a4 4 0 00-5.6-5.6l-1 1M14 10a4 4 0 00-5.6 0l-3 3a4 4 0 005.6 5.6l1-1"/>',
+ file:'<path d="M7 3h7l5 5v13H7zM14 3v5h5"/>',book:'<path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2zM4 19V5"/>',
+ gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>',
+ dl:'<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+ info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/>'};
+const ic=(n,s=18)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${P[n]}</svg>`;
+
+/* ================= SAMPLE DATA (shape follows the pipeline state) ================= */
+const D={
+ q:"AI vs Software Engineering",A:"Artificial Intelligence",B:"Software Engineering",region:"Pakistan",
+ crit:[
+  {id:'c1',n:'Performance and results',w:.30,a:8,b:6.5,ja:'Strong measured gains on benchmark tasks [A1].',jb:'Mature, predictable delivery record, but fewer headline gains [B1].'},
+  {id:'c2',n:'Job market and demand',w:.25,a:7.5,b:7,ja:'Fast-growing demand for applied roles [A2].',jb:'Large, stable demand across industries [B2].'},
+  {id:'c3',n:'Entry barriers and learning curve',w:.15,a:5.5,b:7.5,ja:'Maths-heavy entry path [A3].',jb:'Many routes in, abundant learning material [B3].'},
+  {id:'c4',n:'Long-term stability',w:.15,a:7,b:6.5,ja:'Broad adoption trend across sectors [A4].',jb:'Automation may reshape routine tasks [B4].'},
+  {id:'c5',n:'Opportunity in Pakistan',w:.15,a:7.5,b:6,ja:'Growing local AI initiatives [A4].',jb:'Strong outsourcing base, price pressure [B4].'}],
+ ev:{
+  E1:{t:'Sample benchmark report on model accuracy',pub:'Sample Research Institute',type:'paper',cr:'primary',c:'c1',s:'A',d:'2026-01-15',q:'Sample verbatim quote: reported accuracy on standard benchmarks improved year over year across all tested tasks.'},
+  E2:{t:'Sample labour market outlook',pub:'Sample Labour Office',type:'official',cr:'primary',c:'c2',s:'A',d:'2025-11-02',q:'Sample verbatim quote: demand for applied machine-learning roles grew faster than the overall technology average.'},
+  E3:{t:'Sample developer survey results',pub:'Sample Dev Survey',type:'news',cr:'reputable',c:'c2',s:'B',d:'2026-03-09',q:'Sample verbatim quote: software engineering remains one of the most widely advertised technical roles.'},
+  E4:{t:'Sample guide to learning paths',pub:'Sample University',type:'official',cr:'primary',c:'c3',s:'B',d:'2025-08-21',q:'Sample verbatim quote: most entry-level engineering programmes require no prior specialist mathematics.'},
+  E5:{t:'Sample industry blog on automation',pub:'Sample Tech Blog',type:'blog',cr:'weak',c:'c4',s:'both',d:'2024-02-11',q:'Sample verbatim quote: routine coding tasks are increasingly assisted by automated tools.'},
+  E6:{t:'Sample regional tech report',pub:'Sample Regional Council',type:'news',cr:'secondary',c:'c5',s:'both',d:'2026-02-18',q:'Sample verbatim quote: the local technology sector reported growing investment in applied AI projects.'}},
+ claims:[
+  {id:'A1',s:'A',c:'c1',t:'fact',st:'Reported accuracy on standard benchmarks has risen year over year.',ev:['E1'],dep:[],why:'The cited report states year-over-year gains on all tested tasks.',round:1},
+  {id:'A2',s:'A',c:'c2',t:'fact',st:'Demand for applied machine-learning roles is growing faster than the technology average.',ev:['E2'],dep:[],why:'Labour outlook quote directly compares growth rates.',round:1},
+  {id:'A3',s:'A',c:'c3',t:'inference',st:'The entry path is steeper because of the maths required.',ev:[],dep:['A1'],why:'Follows from the need for specialist mathematics; no direct source cited.',round:1},
+  {id:'A4',s:'A',c:'c5',t:'fact',st:'Local organisations are investing more in applied AI projects.',ev:['E6'],dep:[],why:'Regional report mentions growing investment.',round:1,weak:true},
+  {id:'B1',s:'B',c:'c1',t:'inference',st:'Software engineering offers more predictable delivery outcomes.',ev:[],dep:['B2'],why:'Reasoned from the maturity of the field.',round:1},
+  {id:'B2',s:'B',c:'c2',t:'fact',st:'Software engineering is among the most widely advertised technical roles.',ev:['E3'],dep:[],why:'Survey quote states this directly.',round:1},
+  {id:'B3',s:'B',c:'c3',t:'fact',st:'Most entry-level engineering programmes need no specialist mathematics.',ev:['E4'],dep:[],why:'University guide quote states the requirement.',round:1},
+  {id:'B4',s:'B',c:'c4',t:'fact',st:'Routine coding tasks are increasingly assisted by automated tools.',ev:['E5'],dep:[],why:'Blog quote notes automated assistance.',round:1,weak:true}],
+ checks:[
+  {id:'A1',s:'A',st:'supported',rel:'relevant',cr:'primary',conf:'high',stale:false,why:'The quote states year-over-year gains on every tested task.',ev:'E1'},
+  {id:'A2',s:'A',st:'supported',rel:'relevant',cr:'primary',conf:'high',stale:false,why:'Quote compares growth against the average directly.',ev:'E2'},
+  {id:'A4',s:'A',st:'partial',rel:'tangential',cr:'secondary',conf:'medium',stale:false,why:'Quote mentions investment, but not the size or the organisations.',ev:'E6',weak:true},
+  {id:'B2',s:'B',st:'supported',rel:'relevant',cr:'reputable',conf:'high',stale:false,why:'Quote supports the claim as written.',ev:'E3'},
+  {id:'B3',s:'B',st:'supported',rel:'relevant',cr:'primary',conf:'high',stale:false,why:'Quote states the requirement directly.',ev:'E4'},
+  {id:'B4',s:'B',st:'unverified',rel:'tangential',cr:'weak',conf:'low',stale:true,why:'Only a weak, older source; it does not settle the claim.',ev:'E5',weak:true,fu:'software automation impact on entry-level jobs'},
+  {id:'A3',s:'A',st:'contradicted',rel:'relevant',cr:'primary',conf:'medium',stale:false,why:'Opponent evidence E4 shows several routes need no specialist maths.',ev:'E4'},
+  {id:'B1',s:'B',st:'unverified',rel:'irrelevant',cr:'secondary',conf:'low',stale:false,why:'No cited evidence: an inference, not a fact claim.',ev:'E3'}],
+ reb:[
+  {from:'B',target:'A3',atk:'evidence',arg:'Evidence E4 shows most entry routes need no specialist maths, so the barrier is overstated.',ev:['E4']},
+  {from:'A',target:'B4',atk:'reasoning',arg:'The cited blog is weak and dated; assisted coding does not show reduced demand.',ev:['E5']},
+  {from:'A',target:'B1',atk:'relevance',arg:'Predictability is not a measure of outcomes, which this criterion is about.',ev:[]}],
+ conc:{A:['The learning curve into AI is steeper than claimed.'],B:['AI demand is growing faster in applied roles.']},
+ close:{A:'Across performance, demand and local opportunity, the verified evidence favours AI, while the entry barrier is the one point conceded.',B:'Software engineering wins on access and stability; weaker sources on automation remain unverified.'},
+ qual:{A:[7,8,9,8],B:[8,6,8,7]},
+ rs:{level:'Moderate',n:8,full:6,hq:3,notes:['Two pages could not be read; see Under the hood.'],insuff:[]},
+ src:[
+  {id:'S1',t:'Sample benchmark report on model accuracy',tier:'academic',ts:'page',date:'2026-01-15',q:'AI benchmark accuracy results',tx:'Sample extracted text. The report summarises year-over-year accuracy on standard benchmarks and lists the tested tasks…'},
+  {id:'S2',t:'Sample labour market outlook',tier:'official',ts:'page',date:'2025-11-02',q:'machine learning jobs demand growth',tx:'Sample extracted text. The outlook compares projected growth across technology occupations…'},
+  {id:'S3',t:'Sample regional tech report',tier:'news',ts:'search snippet',date:'2026-02-18',q:'Pakistan applied AI investment',tx:'Sample snippet only. Full page could not be fetched.'},
+  {id:'S4',t:'Sample industry blog on automation',tier:'blog',ts:'page',date:'2024-02-11',q:'software engineering weaknesses limitations',tx:'Sample extracted text. The post discusses automated coding assistants…'}],
+ err:[
+  {k:'http_403',h:'The website blocked automated access (HTTP 403).',u:['example.org/report-2026','example.com/outlook']},
+  {k:'timeout',h:'The website took too long to respond.',u:['example.net/regional']},
+  {k:'pdf_failed',h:'The PDF text could not be extracted (it may be a scan).',u:['example.edu/guide.pdf']}],
+ log:[
+  ['clerk','groq','gpt-oss-120b',1840,2.1,0,'stop'],['researcher','groq','gpt-oss-120b',5210,6.4,0,'stop'],['advocate_a','groq','gpt-oss-120b',4120,5.2,1,'stop'],
+  ['advocate_b','groq','gpt-oss-120b',4390,5.8,0,'stop'],['fact_checker','groq','gpt-oss-120b',6120,9.3,0,'stop'],['rebuttal','groq','gpt-oss-120b',3320,4.7,0,'stop'],
+  ['fact_checker','groq','gpt-oss-120b',2980,4.1,0,'stop'],['judge','deepseek','deepseek-chat',3860,7.9,0,'stop']],
+ usage:{calls:18,att:19,tok:31840,ret:1,fail:0,time:61.4}
+};
+D.tot=(()=>{let a=0,b=0;D.crit.forEach(c=>{a+=c.a*c.w;b+=c.b*c.w});return{A:a,B:b,m:Math.abs(a-b)}})();
+const AGENTS=[
+ {n:'Clerk',ic:'clip',m:'Defines the case: sides, question type, 4 to 6 weighted criteria.',d:'Understands short or broken questions such as "AI vs SE". Classifies the question (comparison, concept, profile, technical, policy), sets Side A and Side B, and writes weighted criteria that sum to 1.'},
+ {n:'Researcher',ic:'search',m:'Searches the web and builds the Evidence Ledger.',d:'Runs separate searches per criterion and side, plus one adversarial query per side. Fetches pages and PDFs safely, extracts verbatim quotes, and discards any quote that code cannot find in the page text. Criteria without cards are marked insufficient, never filled from memory.'},
+ {n:'Advocate A',l:'A',c:'sa',m:'Argues the strongest case for Side A.',d:'Makes structured claims only. Fact claims must cite evidence IDs, inference claims must list what they depend on, opinions are labelled. A code validator rejects invented citations and re-prompts.'},
+ {n:'Advocate B',l:'B',c:'sb',m:'Attacks A first, then builds its own case.',d:'Answers Advocate A\'s weakest points before presenting its own claims, under the same citation rules.'},
+ {n:'Fact checker',ic:'shield',m:'Checks every claim against its quotes.',d:'Two separate checks per claim, using only the claim and its cited quotes: relevance, then entailment. Records credibility, evidence date and a stale flag.'},
+ {n:'Judge',ic:'scale',m:'Scores each criterion; code computes totals.',d:'Sees only fact-checked claims, rebuttals, concessions and weights, never raw prose. Unsupported claims score 0 and contradicted claims go negative, enforced in code. A draw is declared only if the margin is under 0.5.'}];
+const STAGES=[
+ {n:'Clerk',ic:'clip',m:'Case defined: AI vs Software Engineering · 5 criteria'},
+ {n:'Researcher',ic:'search',m:'8 sources read · 6 full pages · evidence level moderate'},
+ {n:'Advocate A',l:'A',m:'Opening claims filed (4)'},
+ {n:'Advocate B',l:'B',m:'Opening claims filed (4) · answered Advocate A'},
+ {n:'Fact checker',ic:'shield',m:'8 claims checked'},
+ {n:'Rebuttal',ic:'swap',m:'3 rebuttals · 2 concessions'},
+ {n:'Judge',ic:'scale',m:'Verdict: Side A · medium confidence'}];
+const STAGES_DIRECT=[STAGES[0],STAGES[1],{n:'Writer',ic:'file',m:'Answer written with [E#] citations'}];
+const ST={supported:['Supported','ok','check'],partial:['Partly supported','warn','alert'],unverified:['Unverified','grey','dot'],unsupported:['Unsupported','grey','dot'],contradicted:['Contradicted','bad','x']};
+const sideName=s=>s==='A'?D.A:s==='B'?D.B:'Both sides';
+const evChips=ids=>ids.length?ids.map(i=>`<button class="cite" data-ev="${i}">${i}</button>`).join(' '):'<span class="pill grey">no evidence cited</span>';
+
+/* ================= STATE ================= */
+let mode='debate',S=[],feed=[],timer,tab='case',roundSel='opening',fSel='all',eSide='all',eCrit='all',tSel='sources';
+const stagesFor=()=>mode==='direct'?STAGES_DIRECT:STAGES;
+function fullLive(){const st=stagesFor();S=st.map(_=>'done');feed=st.map(s=>[s.n,s.m,'ok']).reverse()}
+function errLive(){const st=stagesFor();S=st.map((_,i)=>i<4?'done':i===4?'fail':'wait');feed=[['Fact checker','Model request failed (rate limit reached after retries). Completed work was kept.','bad'],...st.slice(0,4).map(s=>[s.n,s.m,'ok']).reverse()]}
+
+/* ================= TABS ================= */
+const TABS=[['case','Case','Ask the court','gear'],['live','Live court','Watch it work','clock'],['ruling','Ruling','The verdict','scale'],['debate','Debate','Both sides','swap'],['checks','Fact checks','What held up','shield'],['evidence','Evidence','The ledger','book'],['tech','Under the hood','Sources and logs','list']];
+P.clock='<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>';
+function buildTabs(){
+ $('#tabs').innerHTML=TABS.map(([k,n,s,i])=>{
+  const off=mode==='direct'&&(k==='debate'||k==='checks');
+  const name=k==='ruling'&&mode==='direct'?'Answer':n;
+  return `<button class="tab ${tab===k?'on':''} ${off?'off':''}" data-tab="${k}"><span class="t1">${ic(i,17)}${name}</span><small>${s}</small><i class="dot"></i></button>`}).join('');
+}
+function go(k){
+ if((mode==='direct')&&(k==='debate'||k==='checks'))k='ruling';
+ tab=k;$$('.tab').forEach(t=>t.classList.toggle('on',t.dataset.tab===k));
+ $$('.pane').forEach(p=>p.classList.toggle('on',p.id==='pane-'+k));
+ $(`.tab[data-tab="${k}"]`)?.classList.remove('new');
+ if(k==='ruling')renderRuling();
+ window.scrollTo({top:0,behavior:'smooth'});
+}
+
+/* ================= CASE ================= */
+function renderCase(){
+ $('#pane-case').innerHTML=`
+ ${mode==='nokey'?`<div class="alert bad" id="keyalert">${ic('alert',20)}<div><b>No model key found.</b><br><span class="mute">Add GROQ_API_KEY or the DeepSeek settings to your .env file, then restart.</span></div></div>`:''}
+ <div class="hero"><div class="tag mono">THE COURT IS IN SESSION</div>
+  <h1>Put any question <em>on trial.</em></h1>
+  <p>Two advocates argue. Every claim must trace to verified evidence. A judge scores the case.</p></div>
+ <div class="card fr">
+  <div class="lbl">The motion</div>
+  <textarea id="qbox" rows="3" maxlength="1500" placeholder="Ask anything: a definition, a comparison, or a decision, e.g. 'AI vs SE'">${D.q}</textarea>
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:8px;flex-wrap:wrap">
+   <div class="chips" style="margin:0">${['What is Artificial Intelligence?','AI vs SE','Should I choose AI or Software Engineering?','Is remote work better than office work?'].map(x=>`<button class="chip" data-ex="${x}">${x}</button>`).join('')}</div>
+   <span class="mono mute" style="font-size:11px" id="cnt">0 / 1500</span></div>
+  <div id="qwarn" class="mute" style="color:var(--warn);font-size:13px;margin-top:8px;display:none">Enter a question first.</div>
+ </div>
+ <div class="setgrid">
+  <div class="card"><div class="lbl">Engine</div>
+   <div class="field"><label>Model provider</label><div class="seg" data-grp>${['Default','Groq','DeepSeek'].map((x,i)=>`<button class="${i?'':'on'}">${x}</button>`).join('')}</div></div>
+   <div class="field"><label>Language</label><div class="seg" data-grp>${['English','Roman Urdu'].map((x,i)=>`<button class="${i?'':'on'}">${x}</button>`).join('')}</div></div>
+   <div class="field"><label>Response mode</label><div class="seg" data-grp>${['Auto','Direct','Research','Debate'].map((x,i)=>`<button class="${i?'':'on'}">${x}</button>`).join('')}</div></div></div>
+  <div class="card"><div class="lbl">Depth</div>
+   <div class="field"><label>Debate rounds <span class="mute">· 1 opens, later rounds rebut, last closes</span></label><div class="sliderrow"><input type="range" id="rounds" min="1" max="4" value="2"><b id="rv">2</b></div></div>
+   <div class="field"><label>Research sources</label><div class="sliderrow"><input type="range" id="srcs" min="3" max="12" value="8"><b id="sv">8</b></div></div>
+   <div class="field"><label class="mono" style="color:var(--brass)" id="cost"></label></div></div>
+  <div class="card"><div class="lbl">Context</div>
+   <div class="field"><label>Country or region</label><input type="text" placeholder="e.g. Pakistan"></div>
+   <div class="field xpw" id="aboutw"><button class="more" data-xp style="margin:0">Add details about you ${ic('chev',14).replace('<svg','<svg class="chev"')}</button>
+    <div class="xp-body"><div><textarea rows="3" maxlength="500" placeholder="Background, goals, constraints. Used only for personal decisions." style="margin-top:8px"></textarea></div></div></div>
+   <div style="margin-top:10px"><label class="sw">Follow-up research for unverified claims<input type="checkbox" checked></label><label class="sw">Advocates answer fact-check corrections<input type="checkbox" checked></label></div></div>
+ </div>
+ <div style="display:flex;justify-content:center;margin:26px 0 8px"><button class="btn pri" id="ask">${ic('scale',20)} Ask the court</button></div>
+ <div style="text-align:center" class="mute"><span style="font-size:13px">A full debate makes many model calls. Simple questions use one or two.</span></div>
+ <div style="margin-top:34px"><div class="lbl" style="text-align:center">The bench · tap an agent</div>
+  <div class="bench">${AGENTS.map((a,i)=>`<button class="seat ${a.c||''}" data-agent="${i}" style="background:var(--panel);color:inherit"><i>${a.l||ic(a.ic,18)}</i><b>${a.n}</b><small>${a.m.split(':')[0].split('.')[0].slice(0,34)}…</small></button>`).join('')}</div></div>`;
+ const q=$('#qbox'),cnt=$('#cnt');const upd=()=>cnt.textContent=q.value.length+' / 1500';upd();q.oninput=upd;
+ const cost=()=>{const r=+$('#rounds').value;$('#rv').textContent=r;$('#sv').textContent=$('#srcs').value;$('#cost').textContent=`≈ ${6+2*r} to ${10+2*r} model calls for a full debate`};
+ $('#rounds').oninput=$('#srcs').oninput=cost;cost();
+}
+
+/* ================= LIVE ================= */
+function paintLive(){
+ const st=stagesFor(),n=st.length,done=S.filter(x=>x==='done').length,fail=S.includes('fail'),run=S.indexOf('run');
+ const now=fail?{t:'The run stopped',s:'Everything finished so far is kept and still readable in the other tabs.',bad:1}:run>=0?{t:st[run].n+' is working',s:'Please wait. Long runs are normal.',run:1}:{t:'The court has ruled',s:mode==='direct'?'The answer is ready.':'The verdict is ready.',ok:1};
+ $('#pane-live').innerHTML=`
+ ${mode==='error'?`<div class="alert warn">${ic('alert',20)}<div><b>Completed work before the error.</b><div class="mute" style="font-size:13px">Debate, evidence and sources below are partial.</div></div><button class="btn sm" data-dl>${ic('dl',15)} Partial JSON</button></div>`:''}
+ <div class="card fr"><div class="lbl">Court timeline</div>
+  <div class="rail" style="grid-template-columns:repeat(${n},1fr);--p:${fail?(done/(n-1))*100:run<0?100:(done/(n-1))*100}%">
+   ${st.map((s,i)=>`<div class="node ${S[i]}"><i>${S[i]==='done'?ic('check',22):S[i]==='fail'?ic('x',22):(s.l||ic(s.ic,22))}</i><div><b style="display:block;font-size:13px">${s.n}</b><span class="mono" style="font-size:10.5px">${{wait:'waiting',run:'working…',done:'done',fail:'failed'}[S[i]]}</span></div></div>`).join('')}
+  </div>
+  <div class="nowcard">${now.run?'<div class="spin"></div>':`<div style="color:var(--${now.bad?'bad':'ok'})">${ic(now.bad?'alert':'check',26)}</div>`}
+   <div style="flex:1"><b class="serif" style="font-size:19px">${now.t}</b><div class="mute" style="font-size:13.5px">${now.s}</div></div>
+   ${!now.run&&!now.bad?`<button class="btn sm" data-go="ruling">${mode==='direct'?'Read answer':'Open ruling'} →</button>`:''}</div></div>
+ <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><div class="lbl">Event feed</div><button class="btn sm" data-replay>Replay demo run</button></div>
+  <ul class="feed">${feed.map(f=>`<li><b style="color:var(--${f[2]==='bad'?'bad':'brass'})">${f[0]}</b><span>${f[1]}</span></li>`).join('')}</ul></div>`;
+}
+function runDemo(){
+ clearInterval(timer);const st=stagesFor();S=st.map(_=>'wait');S[0]='run';feed=[];go('live');paintLive();let i=0;
+ timer=setInterval(()=>{S[i]='done';feed.unshift([st[i].n,st[i].m,'ok']);i++;
+  if(i<st.length)S[i]='run';else{clearInterval(timer);$('.tab[data-tab="ruling"]').classList.add('new')}paintLive()},1300);
+}
+
+/* ================= RULING ================= */
+function rqBanner(){const r=D.rs;return `<div class="card" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><span class="pill warn">Research quality: ${r.level}</span><span class="mute" style="font-size:13.5px">${r.n} sources · ${r.full} full pages · ${r.hq} official or academic</span><button class="more" style="margin:0 0 0 auto" data-go="tech">Details ${ic('chev',14).replace('<svg','<svg style="transform:rotate(-90deg)"')}</button></div>`}
+function renderRuling(){
+ const el=$('#pane-ruling');
+ if(mode==='direct'){
+  el.innerHTML=`<div class="card fr"><div class="lbl">Direct answer</div><h2 class="serif" style="font-size:28px;margin:6px 0 12px">What is Artificial Intelligence?</h2>
+   <div class="rm"><div class="clamp" style="font-size:16px">Artificial intelligence is the field of building systems that perform tasks normally needing human intelligence, such as learning from data, recognising patterns and making decisions ${evChips(['E1'])}. Modern systems are mostly built with machine learning, where models improve from examples rather than fixed rules ${evChips(['E2'])}. Capabilities vary widely by task and are measured with benchmarks.</div>
+   <button class="more" data-rm>Read more</button></div>
+   <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap"><span class="pill">Researched answer</span><span class="pill">No debate needed</span></div></div>${rqBanner()}`;return}
+ if(mode==='error'){
+  el.innerHTML=`<div class="card fr empty"><div style="color:var(--warn);margin-bottom:10px">${ic('alert',34)}</div><b>No verdict yet</b>The run stopped before the Judge. Debate, evidence and sources are still available in their tabs.<div style="margin-top:16px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button class="btn" data-go="debate">View debate</button><button class="btn" data-dl>${ic('dl',15)} Partial JSON</button></div></div>`;return}
+ const T=D.tot,win=T.m<.5?'draw':T.A>T.B?'A':'B',tilt=win==='A'?-8:win==='B'?8:0;
+ const wA=win==='A';
+ el.innerHTML=`
+ <div class="card fr verdictcard">
+  <svg class="sc" viewBox="0 0 240 140" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" style="--t:${tilt}deg;color:var(--text)">
+   <path d="M120 30V122M80 126H160"/><g class="beam"><path d="M20 30H220"/><circle cx="120" cy="30" r="6" fill="var(--brass)" stroke="none"/>
+   <g class="pn l"><path d="M20 30L2 78M20 30L38 78" stroke-width="1.5" stroke="var(--a)"/><path d="M0 78H40Q20 104 0 78Z" fill="var(--a)" stroke="none"/></g>
+   <g class="pn r"><path d="M220 30L202 78M220 30L238 78" stroke-width="1.5" stroke="var(--b)"/><path d="M200 78H240Q220 104 200 78Z" fill="var(--b)" stroke="none"/></g></g></svg>
+  <div><div class="lbl">The judge's ruling</div>
+   <h2>${wA?'Artificial Intelligence':'Software Engineering'} edges it, with one concession</h2>
+   <div class="rm"><div class="clamp mute">AI leads on measured performance, demand growth and local opportunity, while software engineering is easier to enter and steadier long term. The margin is narrow and several claims remain unverified.</div></div>
+   <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px"><button class="btn" data-full>${ic('file',16)} Read full ruling</button><button class="btn" data-dl>${ic('dl',16)} Case JSON</button></div></div>
+ </div>
+ <div class="row r4" style="margin-top:16px">
+  <div class="tile ${wA?'sa':'sb'}"><div class="lbl">Verdict</div><b>${wA?'Side A':'Side B'}</b><span class="mute" style="font-size:12.5px">${wA?D.A:D.B}</span></div>
+  <div class="tile"><div class="lbl">Confidence</div><b>Medium</b><span class="mute" style="font-size:12.5px">margin ${T.m.toFixed(1)}</span></div>
+  <div class="tile"><div class="lbl">Conclusion</div><b style="font-size:20px;padding:4px 0">Evidence-backed</b><span class="mute" style="font-size:12.5px">not provisional</span></div>
+  <div class="tile"><div class="lbl">Claims supported</div><b>${D.checks.filter(c=>c.st==='supported').length}/${D.checks.length}</b><span class="mute" style="font-size:12.5px">fact-checked</span></div>
+ </div>
+ <div class="card"><div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:10px;margin-bottom:8px">
+   <div><div class="lbl">Scorecard</div><div class="mute" style="font-size:13px;margin-top:4px">Tap a row for the judge's reasoning. Totals are computed in code.</div></div>
+   <div class="mono" style="font-size:13px"><span style="color:var(--a)">A ${T.A.toFixed(1)}</span> &nbsp;·&nbsp; <span style="color:var(--b)">B ${T.B.toFixed(1)}</span></div></div>
+  ${D.crit.map(c=>`<div class="crit xpw"><button data-xp><div><b>${c.n}</b><small>weight ${Math.round(c.w*100)}%</small></div>
+    <div class="bars"><div class="bar sa"><em>${c.a}</em><span><i style="--w:${c.a*10}%"></i></span></div><div class="bar sb"><em>${c.b}</em><span><i style="--w:${c.b*10}%"></i></span></div></div>${ic('chev',18).replace('<svg','<svg class="chev"')}</button>
+    <div class="xp-body"><div><div class="just"><div class="sa">${c.ja}</div><div class="sb">${c.jb}</div></div></div></div></div>`).join('')}
+ </div>
+ <div class="grid2" style="margin-top:16px">
+  <div class="card xpw"><button class="more" style="margin:0;font-size:14px" data-xp>Debate quality, per side ${ic('chev',14).replace('<svg','<svg class="chev"')}</button>
+   <div class="xp-body"><div style="padding-top:12px">${['Answered strongest point','Conceded fairly','Separated fact and inference','Honest about missing evidence'].map((l,i)=>`<div style="margin:10px 0"><div class="mute" style="font-size:12.5px">${l}</div><div class="bar sa"><em>${D.qual.A[i]}</em><span><i style="--w:${D.qual.A[i]*10}%"></i></span></div><div class="bar sb"><em>${D.qual.B[i]}</em><span><i style="--w:${D.qual.B[i]*10}%"></i></span></div></div>`).join('')}</div></div></div>
+  ${rqBanner()}
+ </div>`;
+}
+function fullRuling(){
+ openDrawer(`<div class="lbl">Full ruling</div><h2>Artificial Intelligence edges it, with one concession</h2>
+ <h3>Recommendation</h3><p>Choose AI if you value growth in applied roles and can handle a steeper maths path. Choose software engineering for the easier entry and steadier market.</p>
+ <h3>Key deciding claims</h3><p>${['A1','A2','B3'].map(i=>`<span class="cid ${i[0]==='A'?'sa':'sb'}" style="--c:var(--${i[0]==='A'?'a':'b'});--cb:var(--${i[0]==='A'?'a':'b'}-bg)">${i}</span>`).join(' ')}</p>
+ <h3>What would change this verdict</h3><ul><li>Verified evidence on automation reducing entry-level engineering demand.</li><li>Local salary data for applied AI roles.</li></ul>
+ <h3>Limitations</h3><ul><li>Two pages could not be read.</li><li>Two claims remain unverified.</li><li>Sample data shown in this preview.</li></ul>`);
+}
+
+/* ================= DEBATE ================= */
+function claimCard(c){const s=c.s==='A'?'sa':'sb';
+ return `<div class="claim ${s} xpw"><div class="hd"><span class="cid">${c.id}</span><span class="pill">${{fact:'fact',inference:'inference',opinion:'opinion'}[c.t]}</span>${c.weak?'<span class="pill warn">weak link</span>':''}</div>
+ <p class="clamp">${c.st}</p>
+ <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">${evChips(c.ev)}<button class="more" style="margin:0 0 0 auto" data-xp>Why ${ic('chev',13).replace('<svg','<svg class="chev"')}</button></div>
+ <div class="xp-body"><div><div class="sub">${c.why}${c.dep.length?`<br><span class="arrow">depends on ${c.dep.join(', ')}</span>`:''}</div></div></div></div>`}
+function renderDebate(){
+ const R=[['opening','Opening'],['rebuttal','Rebuttal'],['closing','Closing']];
+ let body='';
+ const head=(s)=>`<header><i>${s}</i><b>${s==='A'?D.A:D.B}</b></header>`;
+ if(roundSel==='opening'){
+  body=`<div class="vs">${['A','B'].map(s=>`<div class="side ${s==='A'?'sa':'sb'}">${head(s)}${D.claims.filter(c=>c.s===s).map(claimCard).join('')}</div>`).join('')}</div>`;
+ }else if(roundSel==='rebuttal'){
+  body=`<div class="vs">${['A','B'].map(s=>`<div class="side ${s==='A'?'sa':'sb'}">${head(s)}
+   ${D.reb.filter(r=>r.from===s).map(r=>`<div class="attack"><div class="hd"><span class="arrow">attacks</span><span class="cid" style="--c:var(--${s==='A'?'b':'a'});--cb:var(--${s==='A'?'b':'a'}-bg)">${r.target}</span><span class="pill">${r.atk}</span></div><p class="clamp">${r.arg}</p><div style="margin-top:6px">${evChips(r.ev)}</div></div>`).join('')}
+   <div class="attack xpw"><button class="more" style="margin:0" data-xp>Concessions (${D.conc[s].length}) ${ic('chev',13).replace('<svg','<svg class="chev"')}</button><div class="xp-body"><div><ul style="margin:8px 0 0;padding-left:18px;font-size:13.5px">${D.conc[s].map(x=>`<li>${x}</li>`).join('')}</ul></div></div></div></div>`).join('')}</div>`;
+ }else{
+  body=`<div class="vs">${['A','B'].map(s=>`<div class="side ${s==='A'?'sa':'sb'}">${head(s)}<div class="attack rm"><div class="clamp" style="font-size:15px">${D.close[s]}</div><button class="more" data-rm>Read more</button></div></div>`).join('')}</div>`;
+ }
+ $('#pane-debate').innerHTML=`<div class="subnav"><div class="seg" id="rsel">${R.map(([k,n])=>`<button data-r="${k}" class="${roundSel===k?'on':''}">${n}</button>`).join('')}</div><span class="mute" style="font-size:13px">${roundSel==='opening'?'Round 1 · each side files claims':roundSel==='rebuttal'?'Each attack names a real opponent claim':'Final statements'}</span></div>${body}`;
+}
+
+/* ================= CHECKS ================= */
+function renderChecks(){
+ const keys=['all','supported','partial','unverified','contradicted'],cnt=k=>k==='all'?D.checks.length:D.checks.filter(c=>c.st===k).length;
+ const list=D.checks.filter(c=>fSel==='all'||c.st===fSel);
+ $('#pane-checks').innerHTML=`<div class="subnav"><div class="seg" id="fsel">${keys.map(k=>`<button data-f="${k}" class="${fSel===k?'on':''}">${k==='all'?'All':ST[k][0]} · ${cnt(k)}</button>`).join('')}</div>
+  <button class="more" style="margin:0" id="why-unv">${ic('info',15)} What does unverified mean?</button></div>
+ ${list.map(c=>{const [lab,cls,icn]=ST[c.st];const e=D.ev[c.ev];const cl=D.claims.find(x=>x.id===c.id);
+  return `<div class="chk xpw"><button data-xp><span class="st" style="color:var(--${cls==='grey'?'grey':cls})">${ic(icn,17)}</span>
+   <span><span class="cid" style="--c:var(--${c.s==='A'?'a':'b'});--cb:var(--${c.s==='A'?'a':'b'}-bg)">${c.id}</span> <span class="clamp" style="display:inline">${cl.st}</span></span>
+   <span class="pill ${cls}">${lab}</span>${ic('chev',18).replace('<svg','<svg class="chev"')}</button>
+   <div class="xp-body"><div class="body"><div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px"><span class="pill">${c.rel}</span><span class="pill">${c.cr}</span><span class="pill">confidence ${c.conf}</span>${c.stale?'<span class="pill warn">stale evidence</span>':''}${c.weak?'<span class="pill warn">weak link</span>':''}</div>
+   <blockquote>${e.q}</blockquote><div class="mute" style="font-size:13px">Source: <button class="cite" data-ev="${c.ev}">${c.ev}</button> ${e.pub}</div>
+   <p style="margin-top:10px">${c.why}</p>${c.fu?`<p class="mute" style="font-size:13px;margin-top:6px">Follow-up search: ${c.fu}</p>`:''}</div></div></div>`}).join('')||'<div class="empty"><b>Nothing here</b>No claims match this filter.</div>'}`;
+}
+
+/* ================= EVIDENCE ================= */
+function renderEvidence(){
+ const ids=Object.keys(D.ev).filter(i=>(eSide==='all'||D.ev[i].s===eSide||D.ev[i].s==='both')&&(eCrit==='all'||D.ev[i].c===eCrit));
+ const cr={primary:'ok',reputable:'ok',secondary:'warn',weak:'bad'};
+ $('#pane-evidence').innerHTML=`<div class="subnav"><div class="seg" id="esel">${[['all','All sides'],['A','Side A'],['B','Side B']].map(([k,n])=>`<button data-es="${k}" class="${eSide===k?'on':''}">${n}</button>`).join('')}</div>
+  <div class="seg" id="ecrit"><button data-ec="all" class="${eCrit==='all'?'on':''}">All criteria</button>${D.crit.map(c=>`<button data-ec="${c.id}" class="${eCrit===c.id?'on':''}">${c.id}</button>`).join('')}</div></div>
+ <div class="egrid">${ids.map(i=>{const e=D.ev[i];return `<div class="ev"><div style="display:flex;justify-content:space-between;align-items:center"><span class="id">[${i}]</span><span class="pill ${cr[e.cr]}">${e.cr}</span></div>
+  <h3>${e.t}</h3><div class="mute clamp" style="font-size:13.5px;font-style:italic">${e.q}</div>
+  <div style="display:flex;gap:6px;flex-wrap:wrap"><span class="pill ${e.s==='A'?'a':e.s==='B'?'b':''}">${e.s==='both'?'both sides':'Side '+e.s}</span><span class="pill">${e.type}</span></div>
+  <button class="btn sm" data-ev="${i}" style="align-self:flex-start;margin-top:auto">Open card</button></div>`}).join('')}</div>
+ ${ids.length?'':'<div class="empty card"><b>No verified evidence cards</b>Insufficient evidence for this filter. No citations are invented.</div>'}`;
+}
+function openEvidence(i){const e=D.ev[i];
+ openDrawer(`<div class="lbl">Evidence card</div><h2><span class="mono" style="color:var(--brass)">[${i}]</span> ${e.t}</h2>
+ <div style="display:flex;gap:6px;flex-wrap:wrap"><span class="pill ok">${ic('check',13)} quote verified in page text</span><span class="pill">${e.cr}</span><span class="pill">${e.type}</span></div>
+ <h3>Exact quote</h3><blockquote>${e.q}</blockquote>
+ <h3>Details</h3><table><tr><td class="mute">Publisher</td><td>${e.pub}</td></tr><tr><td class="mute">Date</td><td>${e.d}</td></tr><tr><td class="mute">Criterion</td><td>${e.c} · ${D.crit.find(c=>c.id===e.c).n}</td></tr><tr><td class="mute">Relevant to</td><td>${sideName(e.s)}</td></tr></table>
+ <p style="margin-top:18px"><a class="btn" href="#" onclick="return false">${ic('link',16)} Open source</a></p>`);
+}
+
+/* ================= UNDER THE HOOD ================= */
+function renderTech(){
+ const subs=[['sources','Sources'],['issues','Issues'],['log','Run log'],['usage','Usage']];
+ let b='';
+ if(tSel==='sources')b=D.src.map(s=>`<div class="src xpw"><button data-xp><span class="cid" style="--c:var(--brass);--cb:rgba(217,174,85,.1)">${s.id}</span><b>${s.t}</b><span class="pill">${s.tier}</span>${ic('chev',18).replace('<svg','<svg class="chev"')}</button>
+  <div class="xp-body"><div class="body"><div class="mute" style="font-size:13px">${s.ts} · published ${s.date} · found by “${s.q}”</div><pre>${s.tx}</pre></div></div></div>`).join('');
+ if(tSel==='issues')b=D.err.map(e=>`<div class="card"><div style="display:flex;gap:10px;align-items:center"><span class="pill bad">${e.k.replace('_',' ')}</span><b>×${e.u.length}</b></div><p class="mute" style="margin:8px 0">${e.h}</p>${e.u.map(u=>`<div class="mono mute" style="font-size:12px">${u}</div>`).join('')}</div>`).join('')+'<p class="mute" style="font-size:13px;margin-top:12px">Search engine failures do not mean no evidence exists.</p>';
+ if(tSel==='log')b=`<div class="card scroll"><table><tr><th>Agent</th><th>Provider</th><th>Model</th><th>Tokens</th><th>Seconds</th><th>Retries</th><th>Finish</th></tr>${D.log.map(r=>`<tr>${r.map((x,i)=>`<td class="${i<3?'mono':''}">${x}</td>`).join('')}</tr>`).join('')}</table></div>`;
+ if(tSel==='usage')b=`<div class="row r4">${[['Model calls',D.usage.calls],['Attempts',D.usage.att],['Tokens',D.usage.tok.toLocaleString()],['Total time',D.usage.time+' s']].map(([l,v])=>`<div class="metric"><span class="lbl" style="color:var(--mute);font-size:10px">${l}</span><b>${v}</b></div>`).join('')}</div><p class="mute" style="font-size:13px;margin-top:12px">Retries: ${D.usage.ret} · failed attempts: ${D.usage.fail}</p>`;
+ $('#pane-tech').innerHTML=`<div class="subnav"><div class="seg" id="tsel">${subs.map(([k,n])=>`<button data-t="${k}" class="${tSel===k?'on':''}">${n}</button>`).join('')}</div>${tSel==='sources'?`<span class="mute" style="font-size:13px">${D.rs.n} sources · ${D.rs.full} full pages</span>`:''}</div>${b}`;
+}
+
+/* ================= DRAWER ================= */
+function openDrawer(h){$('#dw').innerHTML=`<button class="btn sm" data-close style="float:right">${ic('x',15)} Close</button>${h}`;$('#ov').classList.add('open')}
+const closeDrawer=()=>$('#ov').classList.remove('open');
+
+/* ================= MODES ================= */
+function setMode(m){
+ mode=m;buildTabs();
+ $$('#dock button').forEach(b=>b.classList.toggle('on',b.dataset.m===m));
+ if(m==='error')errLive();else fullLive();
+ renderCase();paintLive();renderRuling();renderDebate();renderChecks();renderEvidence();renderTech();
+ if(m==='direct'&&(tab==='debate'||tab==='checks'))go('ruling');else go(tab);
+}
+$('#dock').innerHTML=[['debate','Full debate'],['direct','Direct answer'],['error','Partial error'],['nokey','No API key']].map(([k,n])=>`<button data-m="${k}">${n}</button>`).join('');
+
+/* ================= EVENTS ================= */
+document.addEventListener('click',e=>{
+ const t=e.target.closest('button,a,[data-xp]');if(!t){if(e.target.id==='ov')closeDrawer();return}
+ if(t.dataset.tab)go(t.dataset.tab);
+ else if(t.dataset.go)go(t.dataset.go);
+ else if(t.dataset.m)setMode(t.dataset.m);
+ else if(t.dataset.ex){$('#qbox').value=t.dataset.ex;$('#qbox').dispatchEvent(new Event('input'))}
+ else if(t.dataset.xp!==undefined){t.closest('.xpw').classList.toggle('open')}
+ else if(t.dataset.rm!==undefined){const w=t.closest('.rm');w.classList.toggle('open');t.textContent=w.classList.contains('open')?'Show less':'Read more'}
+ else if(t.dataset.ev)openEvidence(t.dataset.ev);
+ else if(t.dataset.agent){const a=AGENTS[+t.dataset.agent];openDrawer(`<div class="lbl">Agent</div><h2>${a.n}</h2><p>${a.m}</p><h3>How it works</h3><p>${a.d}</p>`)}
+ else if(t.dataset.full!==undefined)fullRuling();
+ else if(t.dataset.close!==undefined)closeDrawer();
+ else if(t.dataset.replay!==undefined)runDemo();
+ else if(t.dataset.dl!==undefined){const u=URL.createObjectURL(new Blob([JSON.stringify(D,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download=mode==='error'?'partial_debate_case.json':'debate_case.json';a.click()}
+ else if(t.dataset.r){roundSel=t.dataset.r;renderDebate()}
+ else if(t.dataset.f){fSel=t.dataset.f;renderChecks()}
+ else if(t.dataset.es){eSide=t.dataset.es;renderEvidence()}
+ else if(t.dataset.ec){eCrit=t.dataset.ec;renderEvidence()}
+ else if(t.dataset.t){tSel=t.dataset.t;renderTech()}
+ else if(t.id==='ask'){
+  if(mode==='nokey'){const a=$('#keyalert');a.classList.remove('shake');void a.offsetWidth;a.classList.add('shake');return}
+  if(!$('#qbox').value.trim()){$('#qwarn').style.display='block';return}
+  if(mode==='error'){errLive();go('live');paintLive();return}
+  runDemo()}
+ else if(t.id==='why-unv')openDrawer(`<div class="lbl">Good to know</div><h2>What “unverified” means</h2><p>The sources did not settle the claim. It does not mean the claim is false.</p>`);
+ else if(t.closest('[data-grp]')){$$('button',t.parentElement).forEach(b=>b.classList.remove('on'));t.classList.add('on')}
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeDrawer()});
+$('#themeBtn').onclick=()=>{const h=document.documentElement;h.dataset.theme=h.dataset.theme==='dark'?'light':'dark';readColors()};
+
+/* ================= BACKGROUND: claims travelling to the judge ================= */
+const cv=$('#bg'),cx=cv.getContext('2d');let W,H,col={a:'#33C9BC',b:'#E36FB4',g:'#D9AE55'},ps=[];
+function readColors(){const s=getComputedStyle(document.documentElement);col={a:s.getPropertyValue('--a').trim(),b:s.getPropertyValue('--b').trim(),g:s.getPropertyValue('--brass').trim()}}
+function size(){W=cv.width=innerWidth;H=cv.height=innerHeight}addEventListener('resize',size);size();readColors();
+function spawn(){const side=Math.random()<.5?'a':'b';ps.push({side,x:side==='a'?-10:W+10,y:H*(.12+Math.random()*.76),sp:.6+Math.random()*.9,r:1.6+Math.random()*2,life:0,ring:0})}
+if(!matchMedia('(prefers-reduced-motion:reduce)').matches){
+ setInterval(()=>{if(ps.length<34)spawn()},420);
+ (function loop(){cx.clearRect(0,0,W,H);
+  ps=ps.filter(p=>{const dir=p.side==='a'?1:-1,mid=W/2;
+   if(Math.abs(mid-p.x)>8){p.x+=dir*p.sp*(1+(1-Math.abs(mid-p.x)/mid)*1.4);
+    const g=cx.createLinearGradient(p.x-dir*60,p.y,p.x,p.y);g.addColorStop(0,'transparent');g.addColorStop(1,col[p.side]);
+    cx.globalAlpha=.55;cx.strokeStyle=g;cx.lineWidth=1.2;cx.beginPath();cx.moveTo(p.x-dir*60,p.y);cx.lineTo(p.x,p.y);cx.stroke();
+    cx.globalAlpha=.9;cx.fillStyle=col[p.side];cx.beginPath();cx.arc(p.x,p.y,p.r,0,7);cx.fill();return true}
+   p.ring+=1.4;cx.globalAlpha=Math.max(0,.6-p.ring/40);cx.strokeStyle=col.g;cx.lineWidth=1.2;cx.beginPath();cx.arc(mid,p.y,p.ring*.6,0,7);cx.stroke();return p.ring<26});
+  cx.globalAlpha=1;requestAnimationFrame(loop)})();
+}
+
+/* ================= INIT ================= */
+setMode('debate');
+</script>
+</body>
+</html>
