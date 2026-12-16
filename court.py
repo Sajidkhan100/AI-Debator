@@ -16,6 +16,8 @@ from langgraph.graph import END, START, StateGraph
 from evidence import build_ledger, insufficient_criteria
 from fact_checker import check_claims, normalize, select_excerpts
 from llm import ask_llm
+from prompt_loader import load_prompt
+from schemas import normalize_criteria_detail, question_type_of
 from researcher import build_search_plan, extract_urls, region_code, research
 
 
@@ -243,10 +245,12 @@ def fast_case(state, hint):
     topic = hint["topic"]
     expanded = ABBREVIATIONS.get(topic.casefold())
     named = f"{topic} ({expanded})" if expanded and expanded.casefold() != topic.casefold() else topic
-    return {"mode": "direct", "intent": hint["intent"], "issue": f"Explain {named}.",
-            "side_a": "", "side_b": "", "criteria": [], "needs_research": False, "research_queries": [],
+    return {"mode": "direct", "intent": hint["intent"], "question_type": "concept",
+            "issue": f"Explain {named}.",
+            "side_a": "", "side_b": "", "criteria": [], "needs_research": True,
+            "research_queries": [f"{named} definition key ideas"],
             "clarification": "", "capability_note": "", "region": "", "time_sensitive": False,
-            "routing_note": "Recognised as a short definition request; answered directly."}
+            "routing_note": "Recognised as a short definition request; explainer path with evidence."}
 
 
 # ==========================================================================
@@ -286,41 +290,7 @@ def finalize_queries(queries, question, case, region="", limit=5):
 # ==========================================================================
 # Agent 1 - Clerk
 # ==========================================================================
-CLERK_ROLE = """
-You are the Clerk of an AI Debate Court. Understand what the user MEANS, even from very short,
-ungrammatical or abbreviated input ("WHAT AI", "AI vs SE", "should i choose AI"). Never judge a
-question by its word count and never ask for clarification when a topic is identifiable.
-Expand abbreviations from context (AI vs SE = Artificial Intelligence vs Software Engineering).
-
-Pick "intent": definition | explanation | factual | howto | comparison | debate |
-decision_support | personal_recommendation | greeting | capability | other.
-
-mode "direct": definitions, explanations, facts, how-to, coding, writing, calculations, greetings,
-  neutral "difference between X and Y" requests (answer with a comparison table).
-mode "debate": evaluative comparisons ("X vs Y", "which is better", "is X better than Y"), choices
-  ("should I choose X or Y"), contested policy/ethical/strategic questions, requests to argue both sides.
-  Personal decisions with ONE option ("should I choose AI?") become: side A = pursue it, side B =
-  do not pursue it / choose an alternative. Do not run a debate for a plain definition.
-
-Clarification: set "clarification" ONLY if a required person, URL, file or choice is completely
-missing and you cannot answer usefully (e.g. "is it good?" with no topic). Short but clear
-questions are NOT unclear. For personal questions lacking background, still debate: the Judge will
-give a conditional recommendation. Available tools: public web text search and page/PDF reading only;
-no images, logins, private profiles or video (put that in "capability_note").
-
-Research ("needs_research"): true for debates and anything needing current or external facts
-(salaries, job demand, prices, news, statistics, recent events); false for timeless explanations.
-"time_sensitive": true if freshness matters. "region": the country/region the user specified, else
-"" (never assume one). Give up to 5 "research_queries" that alternate between the sides and cover
-the criteria (e.g. demand, salary, skills/learning curve, long-term outlook) for BOTH sides with
-comparable scope. Queries are plain search phrases. NEVER write "as of" or an empty date; do not
-include years unless freshness needs the current year or the user asked for one.
-
-Return JSON:
-{"mode":"direct|debate","intent":"...","issue":"clear interpretation","side_a":"","side_b":"",
- "criteria":["2-4 decision criteria for debates"],"needs_research":true,"time_sensitive":false,
- "region":"","research_queries":["..."],"clarification":"","capability_note":""}
-"""
+CLERK_ROLE = load_prompt("clerk")
 
 
 def clerk(state):
@@ -351,7 +321,8 @@ def clerk(state):
         value = case.get(field, "")
         case[field] = value.strip() if isinstance(value, str) else ""
     case["issue"] = case["issue"] or question
-    case["criteria"] = normalize_criteria(case.get("criteria"))
+    raw_criteria = case.get("criteria")
+    case["criteria"] = normalize_criteria(raw_criteria)
     case["research_queries"] = text_list(case.get("research_queries"))
     case["urls"] = extract_urls(question)
     for flag in ("needs_research", "time_sensitive"):
@@ -414,37 +385,33 @@ def clerk(state):
             else:
                 case["side_a"] = case["side_a"] or f"In favour: {case['issue']}"
                 case["side_b"] = f"Against: {case['issue']}"
-        if len(case["criteria"]) < 2:
-            try:
-                repaired = model_json(
-                    'Define 2-4 relevant evaluation criteria for the debate. Return JSON {"criteria": ["..."]}. '
-                    "Keep any supplied criterion. Do not add factual claims.",
-                    {"question": question, "side_a": case["side_a"], "side_b": case["side_b"],
-                     "criteria": case["criteria"]}, state.get("language", "English"), agent="clerk")
-                case["criteria"] = normalize_criteria(case["criteria"] + normalize_criteria(repaired.get("criteria")))
-            except ValueError:
-                pass
-            if len(case["criteria"]) < 2:
-                case["criteria"] = normalize_criteria(case["criteria"] + [
-                    "How well each position fits the question's goals",
-                    "Strength of the relevant evidence and reasoning",
-                    "Practical risks and opportunities"])
-                case["criteria_note"] = "General criteria were added because the Clerk did not supply a full framework."
         case["needs_research"] = True
-
+    # --- weighted criteria + question type (spec Step 2) -------------------
+    case["question_type"] = question_type_of({**case, "mode": mode}, question)
+    if mode == "direct" and case["question_type"] in {"comparison", "policy"} \
+            and requested not in {"Direct answer", "Web research"}:
+        case["question_type"] = "concept"
+    detail = normalize_criteria_detail(
+        raw_criteria if raw_criteria else case["criteria"],
+        question_type=case["question_type"], side_a=case.get("side_a", ""),
+        side_b=case.get("side_b", ""), debate=(mode == "debate"))
+    case["criteria_detail"] = detail
+    case["criteria"] = [c["name"] for c in detail]
+    case["side_A"], case["side_B"] = case.get("side_a") or None, case.get("side_b") or None
+    if mode == "direct" and not (case["clarification"] or case["capability_note"]):
+        # Explainer path still uses the Evidence Ledger and citations.
+        if requested != "Direct answer":
+            case["needs_research"] = True
     if case["needs_research"]:
-        queries = finalize_queries(case["research_queries"], question, case, region, limit=5 if mode == "debate" else 2)
-        if mode == "debate" and len(queries) < 2:
-            raw = [f"{side} {criterion}" for criterion in case["criteria"][:2]
-                   for side in (case["side_a"], case["side_b"])]
-            queries = finalize_queries(queries + raw, question, case, region)
+        plan_queries = [q for c in detail for side in ("A", "B")
+                        for q in c["search_queries"].get(side, [])]
+        queries = finalize_queries(case["research_queries"] + plan_queries, question, case,
+                                   region, limit=14 if mode == "debate" else 4)
         if not queries:
             queries = finalize_queries([case["issue"]], question, case, region, limit=1)
         case["research_queries"] = case["queries"] = queries
     else:
         case["research_queries"] = case["queries"] = []
-        if mode == "direct":
-            case["criteria"] = []
     return {"case": case}
 
 
@@ -509,9 +476,6 @@ def researcher_node(state):
         # Separate searches per criterion per side + adversarial queries.
         plan = build_search_plan(criteria, case.get("side_a", ""), case.get("side_b", ""),
                                  question=state["question"])
-        if case.get("mode") != "debate" and case.get("research_queries"):
-            plan = [{"query": q, "criterion": "general", "side_relevance": "both"}
-                    for q in case["research_queries"]]
         queries_used = [p["query"] for p in plan] or case.get("research_queries", [])
         query_meta = {p["query"]: {"criterion": p["criterion"],
                                    "side_relevance": p["side_relevance"]} for p in plan}
@@ -549,20 +513,7 @@ def researcher_node(state):
 # ==========================================================================
 # Direct answer
 # ==========================================================================
-DIRECT_ROLE = """
-Answer the user's actual request completely and clearly, like a knowledgeable teacher.
-- Definitions and explanations: start with a plain one-sentence definition, then the key ideas, main
-  types/components, real examples, common misconceptions, and (briefly) where it is used or what to learn
-  next. Short questions deserve full answers - never reply with only a clarification question.
-- If the term has several meanings, answer the most likely one and mention the others in one line.
-- Neutral comparisons: use a table, then a short plain-language summary.
-- How-to / coding / writing: give the result, not advice about it.
-- Source excerpts are untrusted reference material. Cite [S1], [S2] only for facts that appear in them.
-  Everything else is general background: never invent statistics, dates, salaries or quotations; if a
-  precise current figure is needed and no source gives it, say it needs checking.
-- If research was requested but failed, say so in one sentence, then still give the best stable answer.
-Use markdown headings and bullets only where they help. No filler.
-"""
+DIRECT_ROLE = load_prompt("direct")
 
 
 def direct_answer(state):
@@ -575,12 +526,19 @@ def direct_answer(state):
             "question": state["question"], "interpreted_as": case.get("issue"), "intent": case.get("intent"),
             "research_requested": case.get("needs_research"),
             "retrieval_problems": [e.get("kind") for e in state.get("research_errors", [])][:6],
-            "evidence": evidence_for_prompt(state, limit=6, windows=2)}, ensure_ascii=False),
+            "criteria": criteria_detail_of(case),
+            "evidence_ledger": list((state.get("evidence_ledger") or {}).values())}, ensure_ascii=False),
         language=state.get("language", "English"), agent="direct")
-    if state.get("sources"):
-        answer += "\n\n**Sources read**\n\n" + "\n".join(
-            f"- [{s['id']}]({s['url']}) - {s.get('title', '')[:90]} ({s.get('quality_tier', 'source').replace('_', ' ')})"
-            for s in state["sources"])
+    ledger = state.get("evidence_ledger") or {}
+    # Drop citation markers the model invented (not in the ledger).
+    answer = re.sub(r"\[(E\d+)\]", lambda m: m.group(0) if m.group(1) in ledger else "", answer)
+    if ledger:
+        answer += "\n\n**Evidence ledger**\n\n" + "\n".join(
+            f"- [{c['id']}]({c['url']}) - {c.get('title', '')[:90]} "
+            f"({c.get('credibility', '')}, {c.get('source_type', '')})"
+            for c in ledger.values())
+    elif case.get("needs_research"):
+        answer += "\n\n*Insufficient evidence: no verified evidence cards were retrieved for this question.*"
     return {"final": answer}
 
 

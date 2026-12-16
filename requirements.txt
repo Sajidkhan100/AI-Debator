@@ -6,3 +6,4 @@ requests
 trafilatura
 ddgs
 pypdf
+pydantic
