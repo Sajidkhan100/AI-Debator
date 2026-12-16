@@ -23,6 +23,17 @@ python check_setup.py
 streamlit run app.py
 ```
 
+
+## Frontend
+
+`app.py` is the Streamlit frontend. It implements the court design in
+`index.html` (kept in the repo as the design reference only — it contains
+sample data and is not the running app): dark/light courtroom theme, brass
+accents, teal Advocate A / pink Advocate B, and Case / Live court / Ruling /
+Debate / Fact checks / Evidence / Under the hood pages wired to the real
+pipeline state. The design's preview-state dock and sample data were not
+carried into the real app.
+
 ## Models and .env
 
 - **Groq default model is `openai/gpt-oss-120b`.** Set this line in your
