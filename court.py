@@ -14,7 +14,7 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from evidence import build_ledger, insufficient_criteria
-from fact_checker import check_claims, normalize, select_excerpts
+from fact_checker import check_claims, check_structured_claims, normalize, select_excerpts
 from llm import ask_llm
 from prompt_loader import load_prompt
 from schemas import (normalize_criteria_detail, parse_advocate_output,
@@ -713,17 +713,16 @@ def _attach_meta(checks, meta):
 
 
 def fact_checker_node(state):
+    meta = state.get("claim_meta", [])
+    if meta and state.get("evidence_ledger") is not None:
+        checks = check_structured_claims(meta, state.get("evidence_ledger") or {},
+                                         language=state.get("language", "English"))
+        return {"checks": checks}
     claims = state.get("claims", [])
     if not claims:
         return {"checks": []}
-    try:
-        checks = check_claims(claims, state.get("sources", []), previous=state.get("checks"))
-    except ValueError:
-        checks = [{"claim_id": i, "claim": c, "status": "insufficient_evidence", "source_id": "", "quote": "",
-                   "explanation": "The fact-check stage failed; claim left unverified.", "quote_match": False,
-                   "confidence": "low", "unsupported_statistic": bool(re.search(r"\d", c))}
-                  for i, c in enumerate(claims, 1)]
-    return {"checks": _attach_meta(checks, state.get("claim_meta", []))}
+    checks = check_claims(claims, state.get("sources", []), previous=state.get("checks"))
+    return {"checks": _attach_meta(checks, meta)}
 
 
 def followup_research(state):
@@ -761,15 +760,15 @@ def followup_research(state):
 
 
 def route_checks(state):
-    unverified = [c for c in state.get("checks", []) if c["status"] == "insufficient_evidence"]
+    unverified = [c for c in state.get("checks", []) if c["status"] in {"insufficient_evidence", "unsupported"}]
     if state.get("allow_followup", True) and unverified and not state.get("followup_done"):
         return "research"
     return route_after_checks(state)
 
 
 def route_after_checks(state):
-    disputed = [c for c in state.get("checks", []) if c["status"] in {"contradicted", "partially_supported"}
-                or (c["status"] == "insufficient_evidence" and c.get("unsupported_statistic"))]
+    disputed = [c for c in state.get("checks", []) if c["status"] in {"contradicted", "partially_supported", "partly_supported"}
+                or (c["status"] in {"insufficient_evidence", "unsupported"} and c.get("unsupported_statistic"))]
     return "corrections" if state.get("allow_corrections", True) and disputed else "judge"
 
 
@@ -780,8 +779,8 @@ def corrections_round(state):
         issues = [{"claim": c["claim"], "result": c["status"], "quote": c.get("quote", ""),
                    "note": c.get("explanation", "")}
                   for c in state.get("checks", [])
-                  if c.get("side") == side and (c["status"] in {"contradicted", "partially_supported"}
-                                                or (c["status"] == "insufficient_evidence" and c.get("unsupported_statistic")))]
+                  if c.get("side") == side and (c["status"] in {"contradicted", "partially_supported", "partly_supported"}
+                                                or (c["status"] in {"insufficient_evidence", "unsupported"} and c.get("unsupported_statistic")))]
         if not issues:
             continue
         entries[side] = ask_llm(

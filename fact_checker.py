@@ -273,3 +273,132 @@ def check_claims(claims, sources, previous=None, batch_size=3, per_claim_sources
             result["evidence_fingerprint"] = fingerprint
             results[index] = result
     return [results[i] for i in sorted(results)]
+
+
+# ==========================================================================
+# Structured per-claim fact checking (Step 4): two separate LLM calls/claim
+# ==========================================================================
+from datetime import date as _date
+
+import settings as _settings
+from prompt_loader import load_prompt as _load_prompt
+
+RELEVANCE_VALUES = {"relevant", "tangential", "irrelevant"}
+ENTAILMENT_VALUES = {"supported", "partly_supported", "unsupported", "contradicted"}
+_CRED_RANK = {"primary": 3, "reputable": 2, "secondary": 1, "weak": 0}
+
+
+def _parse_date(value):
+    if not value:
+        return None
+    text = str(value).strip()[:10]
+    for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%d-%m-%Y"):
+        try:
+            from datetime import datetime
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    match = re.search(r"(19|20)\d{2}", text)
+    return _date(int(match.group(0)), 1, 1) if match else None
+
+
+def is_stale(date_value, today=None, months=None) -> bool:
+    parsed = _parse_date(date_value)
+    if parsed is None:
+        return False  # unknown date is recorded, not assumed stale
+    today = today or _date.today()
+    months = _settings.STALE_EVIDENCE_MONTHS if months is None else months
+    age_months = (today.year - parsed.year) * 12 + (today.month - parsed.month)
+    return age_months > months
+
+
+def check_structured_claims(claim_meta, ledger, ask_fn=None, language="English"):
+    """Verdict per claim_id from ONLY that claim + its cited quotes.
+
+    Two separate LLM calls per evidenced claim (relevance, then entailment),
+    temperature comes from the fact_checker agent settings (0.1).  Code then
+    enforces: irrelevant => unsupported; tangential caps at partly_supported;
+    claim numbers missing from quotes cap at partly_supported.  Claims with
+    no cited evidence are unsupported without spending LLM calls.
+    Cost note: 2 calls per evidenced claim, capped by MAX_FACT_CHECK_CLAIMS.
+    """
+    ask = ask_fn or ask_llm
+    ledger = ledger or {}
+    results = []
+    for meta in (claim_meta or [])[:_settings.MAX_FACT_CHECK_CLAIMS]:
+        claim_id = meta.get("claim_id") or meta.get("claim", "")[:20]
+        statement = meta.get("claim") or meta.get("statement", "")
+        cards = [ledger[eid] for eid in meta.get("evidence_ids", []) if eid in ledger]
+        base = {
+            "claim_id": claim_id, "claim": statement, "side": meta.get("side", "?"),
+            "claim_type": meta.get("type", ""), "criterion": meta.get("criterion", ""),
+            "evidence_ids": [c["id"] for c in cards],
+            "evidence_dates": [c.get("date", "") for c in cards],
+            "stale": any(is_stale(c.get("date")) for c in cards),
+            "credibility": (min((c.get("credibility", "secondary") for c in cards),
+                                key=lambda v: _CRED_RANK.get(v, 1)) if cards else ""),
+            "weak_link": bool(meta.get("weak_link")),
+            "quote": cards[0]["quote"] if cards else "",
+            "quote_match": bool(cards),  # quotes were verified when cards were built
+            "source_id": cards[0]["id"] if cards else "",
+            "source_url": cards[0].get("url", "") if cards else "",
+            "source_title": cards[0].get("title", "") if cards else "",
+            "unsupported_statistic": bool(_numbers(statement)) and not cards,
+        }
+        if not cards:
+            results.append({**base, "relevance": "irrelevant", "entailment": "unsupported",
+                            "status": "unsupported", "confidence": "low",
+                            "explanation": "No cited evidence card supports this claim."})
+            continue
+        payload = {"claim_id": claim_id, "claim": statement,
+                   "cited_quotes": [{"evidence_id": c["id"], "quote": c["quote"],
+                                     "date": c.get("date", ""), "credibility": c.get("credibility", "")}
+                                    for c in cards]}
+        relevance, rel_reason = "tangential", ""
+        entailment, ent_reason = "unsupported", ""
+        try:
+            raw = ask(role=_load_prompt("fact_checker_relevance"),
+                      task=json.dumps(payload, ensure_ascii=False), language=language,
+                      json_mode=True, agent="fact_checker")
+            parsed = _parse_json(raw) or {}
+            if parsed.get("relevance") in RELEVANCE_VALUES:
+                relevance = parsed["relevance"]
+            rel_reason = str(parsed.get("reason") or "")
+        except Exception as exc:  # noqa: BLE001 - degrade, never crash the case
+            rel_reason = f"Relevance check failed ({type(exc).__name__}); treated as tangential."
+        try:
+            raw = ask(role=_load_prompt("fact_checker_entailment"),
+                      task=json.dumps(payload, ensure_ascii=False), language=language,
+                      json_mode=True, agent="fact_checker")
+            parsed = _parse_json(raw) or {}
+            if parsed.get("entailment") in ENTAILMENT_VALUES:
+                entailment = parsed["entailment"]
+            ent_reason = str(parsed.get("reason") or "")
+        except Exception as exc:  # noqa: BLE001
+            ent_reason = f"Entailment check failed ({type(exc).__name__}); claim left unsupported."
+            entailment = "unsupported"
+        # --- deterministic caps (code, not prompt) -------------------------
+        notes = []
+        if relevance == "irrelevant" and entailment in {"supported", "partly_supported"}:
+            entailment = "unsupported"
+            notes.append("Downgraded: cited quotes are irrelevant to this claim.")
+        if relevance == "tangential" and entailment == "supported":
+            entailment = "partly_supported"
+            notes.append("Capped: cited quotes are only tangentially relevant.")
+        claim_numbers = _numbers(statement)
+        quote_numbers = set()
+        for card in cards:
+            quote_numbers |= _numbers(card["quote"])
+        if entailment == "supported" and claim_numbers and not claim_numbers <= quote_numbers:
+            entailment = "partly_supported"
+            notes.append("Downgraded: the claim's figures do not all appear in the cited quotes.")
+        if base["stale"]:
+            notes.append(f"Evidence may be stale (older than {_settings.STALE_EVIDENCE_MONTHS} months).")
+        confidence = {"supported": "high", "partly_supported": "medium",
+                      "contradicted": "medium", "unsupported": "low"}[entailment]
+        if base["credibility"] == "weak" and confidence == "high":
+            confidence = "medium"
+        results.append({**base, "relevance": relevance, "entailment": entailment,
+                        "status": entailment, "confidence": confidence,
+                        "explanation": " ".join(filter(None, [rel_reason, ent_reason] + notes))})
+    return results
